@@ -15,6 +15,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.aop.framework.AopContext;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.stream.*;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -57,9 +58,32 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     //线程池
     private static final ExecutorService  SECKILL_ORDER_EXECUTOR = Executors.newSingleThreadExecutor();
 
+    private static final String STREAM_KEY = "stream.orders";
+    private static final String GROUP_NAME = "g1";
+    private static final String CONSUMER_NAME = "c1";
+
     @PostConstruct
     private void init() {
+        // 必须先建组再启动消费线程：组不存在时 XREADGROUP 抛 NOGROUP，
+        // handlePendingList 内层 catch 不 break 会死循环刷错误
+        createGroupIfAbsent();
         SECKILL_ORDER_EXECUTOR.submit(new VoucherOrderHandker());
+    }
+
+    private void createGroupIfAbsent() {
+        try {
+            // 三参 createGroup 底层固定 mkStream=true：stream 不存在则一并创建
+            stringRedisTemplate.opsForStream().createGroup(STREAM_KEY, ReadOffset.latest(), GROUP_NAME);
+            log.info("已创建消费组 {}:{}", STREAM_KEY, GROUP_NAME);
+        } catch (Exception e) {
+            String msg = NestedExceptionUtils.getMostSpecificCause(e).getMessage();
+            if (msg != null && msg.contains("BUSYGROUP")) {
+                log.info("消费组 {}:{} 已存在，跳过创建", STREAM_KEY, GROUP_NAME);
+            } else {
+                // Redis 连不上等真实故障必须暴露，阻止带病启动
+                throw e;
+            }
+        }
     }
 
     /*private class VoucherOrderHandker implements Runnable {
@@ -105,14 +129,14 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     private class VoucherOrderHandker implements Runnable {
 
-        String queueName = "stream.orders";
+        String queueName = STREAM_KEY;
         @Override
         public void run() {
             while(true) {
                 try {
                     // 1.获取消息队列里面的信息
                     List<MapRecord<String, Object, Object>> list = stringRedisTemplate.opsForStream().read(
-                            Consumer.from("g1", "c1"),
+                            Consumer.from(GROUP_NAME, CONSUMER_NAME),
                             StreamReadOptions.empty().count(1).block(Duration.ofSeconds(2)),
                             StreamOffset.create(queueName, ReadOffset.lastConsumed())
                     );
@@ -126,7 +150,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     VoucherOrder voucherOrder = BeanUtil.fillBeanWithMap(value, new VoucherOrder(), true);
                     handleVoucherOrder(voucherOrder);
                     // 4.然后进行ACK判断，再次while执行没成功的业务
-                    stringRedisTemplate.opsForStream().acknowledge(queueName, "g1", record.getId());
+                    stringRedisTemplate.opsForStream().acknowledge(queueName, GROUP_NAME, record.getId());
                 } catch (Exception e) {
                     log.error("处理订单异常:", e);
                     handlePendingList();
@@ -139,7 +163,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 try {
                     // 1.获取消息队列里面的信息
                     List<MapRecord<String, Object, Object>> list = stringRedisTemplate.opsForStream().read(
-                            Consumer.from("g1", "c1"),
+                            Consumer.from(GROUP_NAME, CONSUMER_NAME),
                             StreamReadOptions.empty().count(1),
                             StreamOffset.create(queueName, ReadOffset.from("0"))
                     );
@@ -153,7 +177,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     VoucherOrder voucherOrder = BeanUtil.fillBeanWithMap(value, new VoucherOrder(), true);
                     handleVoucherOrder(voucherOrder);
                     // 4.然后进行ACK判断，再次while执行没成功的业务
-                    stringRedisTemplate.opsForStream().acknowledge(queueName, "g1", record.getId());
+                    stringRedisTemplate.opsForStream().acknowledge(queueName, GROUP_NAME, record.getId());
                 } catch (Exception e) {
                     log.error("处理订单异常:", e);
                 }
@@ -239,9 +263,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         SECKILL_SCRIPT.setLocation(new ClassPathResource("seckill.lua"));
         SECKILL_SCRIPT.setResultType(Long.class);
     }
-    private IVoucherOrderService proxy;
+    private volatile IVoucherOrderService proxy;
     public Result seckillVoucher(Long voucherId) {
         Long userId = UserHolder.getUser().getId();
+        // 代理赋值必须先于 Lua XADD：消费线程见到消息时 proxy 必已就绪（volatile 保证可见性）
+        proxy = (IVoucherOrderService) AopContext.currentProxy();
         long orderId = redisIdWorker.nextId("order");
         // 1.执行lua脚本
         Long result = stringRedisTemplate.execute(
@@ -255,10 +281,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             return Result.fail(result == 1 ? "库存不足" : "不能重复下单");
         }
 
-
-
-        //获取代理对象
-        proxy = (IVoucherOrderService) AopContext.currentProxy();
         return Result.ok(orderId);
 
     }
