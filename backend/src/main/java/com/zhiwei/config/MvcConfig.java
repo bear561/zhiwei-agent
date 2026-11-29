@@ -23,6 +23,9 @@ public class MvcConfig implements WebMvcConfigurer {
                         "/user/code",
                         "/user/login",
                         "/blog/hot",
+                        // 游客可浏览笔记详情与点赞榜（单段 /blog/{id}；不影响 POST /blog、/blog/like/{id}、/blog/of/**）
+                        "/blog/*",
+                        "/blog/likes/*",
                         "/shop/**",
                         "/shop-type/**",
                         "/upload/**",
