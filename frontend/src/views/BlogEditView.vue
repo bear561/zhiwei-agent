@@ -1,0 +1,91 @@
+<template>
+  <div>
+    <van-nav-bar title="发布探店笔记" left-arrow @click-left="$router.back()" />
+    <div class="card">
+      <van-uploader v-model="files" :after-read="afterRead" @delete="onDelete" multiple :max-count="9" />
+      <van-field v-model="title" placeholder="填写标题更容易上热门哦" maxlength="100" class="title-field" />
+      <van-field v-model="content" type="textarea" rows="6" autosize placeholder="分享你的探店体验…" />
+      <van-cell title="关联商户" :value="shop ? shop.name : '选择商户'" is-link @click="showShop = true" />
+    </div>
+    <div class="submit-bar">
+      <van-button block round type="primary" :loading="submitting" @click="onSubmit">发布笔记</van-button>
+    </div>
+
+    <van-popup v-model:show="showShop" position="bottom" round :style="{ height: '60%' }">
+      <van-search v-model="shopKw" placeholder="搜索商户" @search="searchShops" />
+      <van-cell v-for="s in shopResults" :key="s.id" :title="s.name" :label="s.address"
+        @click="pickShop(s)" />
+    </van-popup>
+  </div>
+</template>
+
+<script setup>
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { showFailToast, showSuccessToast } from 'vant'
+import { uploadBlog, deleteBlogPic } from '@/api/upload'
+import { shopsByName } from '@/api/shop'
+import { saveBlog } from '@/api/blog'
+
+const router = useRouter()
+const files = ref([]) // {url, rawPath, file}
+const title = ref('')
+const content = ref('')
+const shop = ref(null)
+const showShop = ref(false)
+const shopKw = ref('')
+const shopResults = ref([])
+const submitting = ref(false)
+
+async function afterRead(item) {
+  const list = Array.isArray(item) ? item : [item]
+  for (const it of list) {
+    it.status = 'uploading'
+    try {
+      const r = await uploadBlog(it.file)
+      it.rawPath = r.data // 原始路径 /blogs/...（删除时用）
+      it.url = '/imgs' + r.data
+      it.status = 'done'
+    } catch (e) {
+      it.status = 'failed'
+      showFailToast(e.message)
+    }
+  }
+}
+
+async function onDelete(item) {
+  if (item.rawPath) {
+    try { await deleteBlogPic(item.rawPath) } catch (e) { /* 静默 */ }
+  }
+}
+
+async function searchShops() {
+  if (!shopKw.value.trim()) return
+  shopResults.value = (await shopsByName(shopKw.value.trim(), 1)).data || []
+}
+
+function pickShop(s) { shop.value = s; showShop.value = false }
+
+async function onSubmit() {
+  if (!title.value.trim()) return showFailToast('请填写标题')
+  if (!content.value.trim()) return showFailToast('请填写内容')
+  const done = files.value.filter(f => f.url)
+  if (done.length === 0) return showFailToast('请至少上传一张图片')
+  submitting.value = true
+  try {
+    await saveBlog({
+      title: title.value,
+      content: content.value.replace(/\n/g, '<br/>'),
+      images: done.map(f => f.url).join(','),
+      shopId: shop.value?.id
+    })
+    showSuccessToast('发布成功')
+    router.replace('/me')
+  } catch (e) { showFailToast(e.message) } finally { submitting.value = false }
+}
+</script>
+
+<style scoped>
+.title-field { font-weight: 600; }
+.submit-bar { padding: 16px; }
+</style>
