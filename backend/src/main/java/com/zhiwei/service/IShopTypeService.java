@@ -11,8 +11,8 @@ import java.util.List;
  *  服务类
  * </p>
  *
- * @author 虎哥
- * @since 2021-12-22
+ * @author xiongjie
+ * @since 2026-11-30
  */
 public interface IShopTypeService extends IService<ShopType> {
 

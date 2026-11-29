@@ -1,7 +1,8 @@
 package com.zhiwei.utils;
 
 /**
- * @author 虎哥
+ * @author xiongjie
+ * @since 2026-11-30
  */
 public abstract class RegexPatterns {
     /**

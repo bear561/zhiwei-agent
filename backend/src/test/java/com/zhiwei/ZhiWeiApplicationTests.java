@@ -5,7 +5,6 @@ import com.zhiwei.service.IShopService;
 import com.zhiwei.service.impl.ShopServiceImpl;
 import com.zhiwei.utils.RedisIdWorker;
 import org.junit.jupiter.api.Test;
-import org.redisson.client.protocol.RedisCommand;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import jakarta.annotation.Resource;
@@ -22,6 +21,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 
+/**
+ * 集成测试（GEO 数据装载等）
+ *
+ * @author xiongjie
+ * @since 2026-11-30
+ */
 @SpringBootTest
 class ZhiWeiApplicationTests {
 

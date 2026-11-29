@@ -3,7 +3,8 @@ package com.zhiwei.utils;
 import cn.hutool.core.util.StrUtil;
 
 /**
- * @author 虎哥
+ * @author xiongjie
+ * @since 2026-11-30
  */
 public class RegexUtils {
     /**
