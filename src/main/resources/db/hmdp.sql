@@ -15,6 +15,9 @@
 */
 
 SET NAMES utf8mb4;
+-- MySQL 8 兼容：本 dump 源自 5.6，tb_seckill_voucher 含 '0000-00-00' 默认值，
+-- MySQL 8 默认 sql_mode（NO_ZERO_DATE/STRICT_TRANS_TABLES）会拒绝，放宽会话级 sql_mode。
+SET sql_mode = '';
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- ----------------------------
