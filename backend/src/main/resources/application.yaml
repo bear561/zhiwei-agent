@@ -36,6 +36,12 @@ springdoc:
     operations-sorter: method
     tags-sorter: alpha
 
+# 上传落盘目录（前端 public/imgs，Vite dev 直接伺服）；
+# createNewFileName 自带 /blogs/{d1}/{d2}/ 前缀，此处取 imgs 根
+zhiwei:
+  upload:
+    image-dir: D:/projects/ZhiWei/frontend/public/imgs/
+
 
 
 

@@ -24,6 +24,7 @@
 | DB 密码 | 环境变量占位（可带默认值） | `${DB_PASSWORD}` **无默认值**；compose 读 .env（gitignore），App 用用户级环境变量；新库设新密码（原密码已泄露进 gitee 历史，顺势轮换） |
 | Spring AI BOM | Phase 1 引入 | **Phase 0 引入 dependencyManagement**（1.1.8，零运行时足迹），starter 仍 Phase 1 |
 | 执行范围 | — | 本次只做 Phase 0（0A 仓库/包名/Docker → 0B 升级/修复 → 0C 前端），11 个提交 C1–C11 |
+| 仓库结构 | 后端在根目录、前端 frontend/ 子目录 | **monorepo 分目录**（用户确认）：`backend/`（pom+src+课程 README）与 `frontend/` 平级；compose/PLAN/.env 在根；上传目录外置 yaml `zhiwei.upload.image-dir`；**mvn 命令在 backend/ 下执行**（或 `mvn -f backend/pom.xml`） |
 
 **管理端现状**：本项目目前**只有 C 端（用户端），没有商家/管理端**。后端虽有 `POST/PUT /shop`、`POST /voucher/seckill` 等写入端点，但都在拦截器白名单里（无鉴权，课程演示用），也没有任何管理界面。已确认列入路线图作为**可选 Phase 5**（C 端 + AI 四阶段完成后做，见下文）。
 
@@ -112,7 +113,7 @@ services:
     ports: ["3307:3306"]
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./src/main/resources/db/hmdp.sql:/docker-entrypoint-initdb.d/01-hmdp.sql:ro
+      - ./backend/src/main/resources/db/hmdp.sql:/docker-entrypoint-initdb.d/01-hmdp.sql:ro
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${DB_PASSWORD}"]
@@ -137,7 +138,7 @@ volumes:
 - **pom**：按版本升级矩阵（Boot 3.5.16 / MP 3.5.12 + jsqlparser / Redisson 3.52.0 / springdoc 2.8.17）；`<spring-ai.version>1.1.8</spring-ai.version>` + dependencyManagement import spring-ai-bom（type=pom, scope=import），**不加 starter**。Redisson 全项目仅用 create/getLock/tryLock/unlock，3.52.0 稳定；Netty 冲突时先覆盖 `<netty.version>`，仍不行退 3.45.1。
 - **登录 bug**（UserServiceImpl L131-135，条件反 + 缺 return）：`if (code == null || !code.equals(loginForm.getCode())) { return Result.fail("验证码错误"); }`
 - **logout 下沉 Service**（对齐 thin-controller 风格）：`IUserService.logout(String token)`；blank → ok（幂等），否则 `delete(RedisConstants.LOGIN_USER_KEY + token)`；Controller `@RequestHeader(value="authorization", required=false)` 委托（无 Bearer；白名单外，无效 token 拦截器先 401）。
-- **IMAGE_UPLOAD_DIR** → `D:/projects/ZhiWei/frontend/public/imgs/`（现值 `D:\back-end-study\...` 目录不存在，上传必 IOException，真实 bug。取 **imgs 根**不是 .../imgs/blogs——UploadController.createNewFileName 已自带 `/blogs/{d1}/{d2}/` 前缀）。
+- **上传目录**：原 SystemConstants.IMAGE_UPLOAD_DIR 指向不存在目录（上传必 IOException，真实 bug）→ 先修值，monorepo 拆分时进一步**外置为 yaml `zhiwei.upload.image-dir`**（UploadController @Value 注入），指向 `D:/projects/ZhiWei/frontend/public/imgs/`。取 **imgs 根**不是 .../imgs/blogs——createNewFileName 已自带 `/blogs/{d1}/{d2}/` 前缀。
 - **sign 常量卫生**：L174 `"sign:"` 字面量 → `RedisConstants.USER_SIGN_KEY`（同值零行为变化）。
 - **消费组自动建组**：`init()` 内、`SECKILL_ORDER_EXECUTOR.submit` **之前**调 `createGroupIfAbsent()`（ApplicationRunner 太晚）；`stringRedisTemplate.opsForStream().createGroup(STREAM_KEY, ReadOffset.latest(), GROUP_NAME)`（三参 API 底层硬编码 mkStream=true，已核 spring-data-redis 3.5.x）；BUSYGROUP 用 `NestedExceptionUtils.getMostSpecificCause(e).getMessage()` 匹配忽略，其他异常上抛阻止带病启动。ReadOffset.latest() 理由：建组早于一切请求不漏新消息；带卷重启杜绝历史重放；handlePendingList 的 from("0") 读 PEL 语义不受影响。
 - **proxy 最小加固（2 行）**：字段加 `volatile` + `AopContext.currentProxy()` 赋值从 L261 **上移到 Lua 执行前**（真实竞态窗口在首单内部：XADD 先于赋值，消费线程可抢先 NPE；AopContext 基于 ThreadLocal，消费线程/@PostConstruct 中均不可用）。局部变量化 + `seckillVoucher(voucherId,userId)` 重载留 Phase 3。
@@ -262,9 +263,9 @@ spring.ai:
 3. `AgentEvalTest`：15–20 条黄金用例（工具选择正确性/RAG 依据/IDOR 拒绝/确认门强制）集成测试。
 4. **README 重写**（招聘者第一眼）：以"知味 Agent"为名——架构图（路由→专家→工具→Redis/MySQL + RAG 管线）、Redis 用法全景表（缓存/GEO/Stream/Bitmap/token/聊天记忆/向量库/限流/确认门）、模型切换表、演示 GIF。SPA 页面标题、Swagger 文档标题同步用"知味 Agent"。
 
-## 关键文件清单（均相对项目根 `D:\projects\ZhiWei`，Java 路径前缀 `src/main/java/com/zhiwei/`）
+## 关键文件清单（monorepo：后端 `backend/`、前端 `frontend/`；Java 路径前缀 `backend/src/main/java/com/zhiwei/`）
 
-- `pom.xml` / `src/main/resources/application.yaml` — 版本矩阵与全部配置（3307/zhiwei、6380、cj 驱动、${DB_PASSWORD}）
+- `backend/pom.xml` / `backend/src/main/resources/application.yaml` — 版本矩阵与全部配置（3307/zhiwei、6380、cj 驱动、${DB_PASSWORD}、zhiwei.upload.image-dir）
 - `service/impl/UserServiceImpl.java` — 登录 bug(:131-135)、logout、sign/signCount userId 重载（P1）
 - `service/impl/VoucherOrderServiceImpl.java` — 消费组自动建组 + proxy 加固（P0）；userId 重载 + proxy 局部变量化（P3，确认门包住的资金路径）
 - `service/impl/ShopServiceImpl.java` + `controller/ShopController.java` — 名称搜索下沉（P1）
