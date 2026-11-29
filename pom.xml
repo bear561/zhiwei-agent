@@ -12,11 +12,11 @@
         <relativePath/> <!-- lookup parent from repository -->
     </parent>
 
-    <groupId>com.hmdp</groupId>
-    <artifactId>hm-dianping</artifactId>
+    <groupId>com.zhiwei</groupId>
+    <artifactId>zhiwei-agent</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>hm-dianping</name>
-    <description>Demo project for Spring Boot on JDK 21</description>
+    <name>zhiwei-agent</name>
+    <description>知味——基于 Spring AI + Redis 的多 Agent 本地生活平台</description>
 
     <properties>
         <java.version>21</java.version>
