@@ -129,9 +129,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         }
         //  2.查询redis看看是否存在这个code
         String code = stringRedisTemplate.opsForValue().get(RedisConstants.LOGIN_CODE_KEY + loginForm.getPhone());
-        if(code == null || code.equals(loginForm.getCode())) {
-            //  3.不存在 返回
-            Result.fail("验证码错误");
+        if(code == null || !code.equals(loginForm.getCode())) {
+            //  3.不存在或不一致 返回
+            return Result.fail("验证码错误");
         }
 
         //  4.存在 查询是否有这个用户
@@ -171,7 +171,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         LocalDateTime now = LocalDateTime.now();
         //获取日期
         String keyPrefix = now.format(DateTimeFormatter.ofPattern(":yyyyMM"));
-        String key = "sign:" + userId + keyPrefix;
+        String key = RedisConstants.USER_SIGN_KEY + userId + keyPrefix;
         //拼接key
         int dayOfMonth = now.getDayOfMonth();
         //获取今天是本月的第几天
