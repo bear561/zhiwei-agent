@@ -22,6 +22,9 @@ public interface IUserService extends IService<User> {
     //登录
     Result login(LoginFormDTO loginForm, HttpSession session);
 
+    //登出：删除 Redis 中的 token
+    Result logout(String token);
+
     Result sign();
 
     Result getSignCount();

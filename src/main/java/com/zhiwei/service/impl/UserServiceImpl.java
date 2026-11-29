@@ -4,6 +4,7 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.bean.copier.CopyOptions;
 import cn.hutool.core.lang.UUID;
 import cn.hutool.core.util.RandomUtil;
+import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.zhiwei.dto.LoginFormDTO;
 import com.zhiwei.dto.Result;
@@ -162,6 +163,16 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
         //  9.返回结果
         return Result.ok(token);
+    }
+
+    @Override
+    public Result logout(String token) {
+        if (StrUtil.isBlank(token)) {
+            // 幂等：无 token 直接成功（实际到不了这里——拦截器已先 401）
+            return Result.ok();
+        }
+        stringRedisTemplate.delete(RedisConstants.LOGIN_USER_KEY + token);
+        return Result.ok();
     }
 
     @Override
