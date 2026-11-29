@@ -25,6 +25,7 @@
 | Spring AI BOM | Phase 1 引入 | **Phase 0 引入 dependencyManagement**（1.1.8，零运行时足迹），starter 仍 Phase 1 |
 | 执行范围 | — | 本次只做 Phase 0（0A 仓库/包名/Docker → 0B 升级/修复 → 0C 前端），11 个提交 C1–C11 |
 | 仓库结构 | 后端在根目录、前端 frontend/ 子目录 | **monorepo 分目录**（用户确认）：`backend/`（pom+src+课程 README）与 `frontend/` 平级；compose/PLAN/.env 在根；上传目录外置 yaml `zhiwei.upload.image-dir`；**mvn 命令在 backend/ 下执行**（或 `mvn -f backend/pom.xml`） |
+| 游客浏览 | 课程原设计：笔记详情需登录 | **浏览公开、动作需登录**：MvcConfig 白名单加 `/blog/*`（仅单段 /blog/{id}）与 `/blog/likes/*`；前端 /blog/:id 去守卫，游客点关注/点赞引导登录。他人主页/我的/发布/聊天仍需登录 |
 
 **管理端现状**：本项目目前**只有 C 端（用户端），没有商家/管理端**。后端虽有 `POST/PUT /shop`、`POST /voucher/seckill` 等写入端点，但都在拦截器白名单里（无鉴权，课程演示用），也没有任何管理界面。已确认列入路线图作为**可选 Phase 5**（C 端 + AI 四阶段完成后做，见下文）。
 
