@@ -1,0 +1,86 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 项目概述
+
+知味 Agent（zhiwei-agent）：黑马点评 Redis 学习项目的 AI Agent 化改造，求职简历展示项目。monorepo 结构：`backend/`（Spring Boot 3.5 / Java 21 / `com.zhiwei`）与 `frontend/`（Vue3 + Vite + Vant4 移动 H5 SPA）平级；compose / PLAN / .env 在根目录。
+
+**根目录 `PLAN.md` 是权威路线图与决策记录**（Phase 0 底座已完成；Phase 1 探店助手 Tool Calling + SSE → Phase 2 RAG 向量库 → Phase 3 智能客服 + 秒杀确认门 → Phase 4 多 Agent 路由；Phase 5 商家管理端可选）。做相应改动前先读 PLAN.md 对应 Phase，其中的变更记录取代旧决策。当前只有 C 端，无管理端；`POST/PUT /shop`、`POST /voucher/seckill` 等写入端点在鉴权白名单里（课程演示用，Phase 5 才收紧）。
+
+## 常用命令
+
+环境：Windows 11 + PowerShell 5.1；Java 21 / Maven / Node / Docker。宿主 MySQL/Redis 已停用，中间件全部走 Docker。
+
+### 中间件（仓库根目录）
+
+```powershell
+docker compose up -d        # MySQL8@3307（库 zhiwei）+ redis-stack@6380（RedisInsight http://localhost:8001）
+docker exec zhiwei-redis redis-cli <命令>    # 抽查 Redis 数据
+```
+
+- `hmdp.sql` 无建库语句，靠 `MYSQL_DATABASE=zhiwei` 建库；初始化脚本**仅空卷首启执行**，重灌数据 = `docker compose down -v`（销毁卷，慎用）。
+- `.env`（gitignored，模板 `.env.example`）只供 compose 读取；**Spring 进程不读 .env**，需要用户级环境变量 `DB_PASSWORD`（`[Environment]::SetEnvironmentVariable('DB_PASSWORD','<密码>','User')`，重开终端生效）。
+
+### 后端（mvn 必须在 backend/ 下执行，或 `mvn -f backend/pom.xml`）
+
+```powershell
+mvn clean package -DskipTests
+mvn spring-boot:run                  # 端口 8081；Swagger: /swagger-ui.html
+mvn test                             # 集成测试，需 MySQL/Redis 容器已启动
+mvn test "-Dtest=ZhiWeiApplicationTests#test"   # 单个测试；PowerShell 下 -D 参数必须加引号
+```
+
+### 前端（frontend/ 下）
+
+```powershell
+npm install
+npm run dev      # 5173；/api 代理到 127.0.0.1:8081 并 rewrite 去前缀（替代老 nginx）
+npm run build
+```
+
+前端无 lint / 测试框架配置。
+
+## 架构
+
+### 后端 `backend/src/main/java/com/zhiwei/`
+
+标准分层：controller → service（`I*Service` 接口 + impl）→ mapper（MyBatis-Plus）。薄 Controller，业务下沉 Service。统一响应 `Result{success, data, errorMsg, total}`；滚动分页用 `ScrollResult`（lastId/offset，Feed 流与关注列表）。
+
+**鉴权链路**（`config/MvcConfig.java`）：`RefreshTokenIntercepor`（order 0，拦 `/**`，读 `authorization` 头——**无 Bearer 前缀**，刷新 `login:token:<token>` TTL）→ `LoginIntercepor`（order 1，白名单放行）。用户上下文存 `UserHolder`（ThreadLocal）。游客策略：**浏览公开、动作需登录**——白名单含单段 `/blog/*` 与 `/blog/likes/*`，但发布/点赞/关注/我的/聊天仍需登录。新增 `/agent/**` 接口不加白名单即天然要求登录。
+
+**Redis 用法全景**（键常量集中在 `utils/RedisConstants.java`，勿散写字面量）：商户缓存 `cache:shop:`（`CacheClient` 逻辑过期/互斥重建）、GEO `shop:geo:<typeId>`、签到 Bitmap `sign:`、Feed `feed:`、点赞 ZSet `blog:liked:`、全局 ID `RedisIdWorker`、分布式锁 Redisson。
+
+**秒杀异步下单链路**（`VoucherOrderServiceImpl`，资金路径改动须谨慎）：
+1. `seckillVoucher`：取 UserHolder userId → **先给 volatile `proxy` 赋值（AopContext）再执行 Lua**（消费线程可能抢先见消息）→ `seckill.lua` 原子判库存/一人一单 + XADD `stream.orders` → 立即返回 orderId。
+2. `@PostConstruct init()`：**先 `createGroupIfAbsent()` 再启动消费线程**（组不存在会 NOGROUP 死循环刷错误；BUSYGROUP 忽略，其他异常上抛阻止带病启动）。
+3. 单线程消费 `g1/c1` → Redisson 锁 `lock:order:<userId>` → `proxy.createVoucherOrder`（`@Transactional`：一人一单复查 + `stock > 0` CAS 扣减 + 落库）→ ACK；异常进 `handlePendingList` 重读 PEL。
+4. `AopContext` 基于 ThreadLocal，只能在 servlet 请求线程用；主类已 `@EnableAspectJAutoProxy(exposeProxy = true)`。
+
+**上传**：`UploadController` 落盘目录外置 yaml `zhiwei.upload.image-dir`（指向 `frontend/public/imgs/` 根，`createNewFileName` 自带 `/blogs/{d1}/{d2}/` 前缀）。删除图片 `/upload/blog/delete?name=` 传**接口原始返回 data**（不带 `/imgs` 前缀）。
+
+resources：`seckill.lua` / `unlock.lua`、`mapper/VoucherMapper.xml`（namespace 已随包名改 `com.zhiwei`）、`db/hmdp.sql`。
+
+### 前端 `frontend/src/`
+
+- Vant 按需引入（unplugin-vue-components + VantResolver）；**函数式组件 Toast/Dialog 样式在 main.js 手动 import**，新用其他函数式组件同理。
+- `api/http.js`：axios 实例 baseURL `/api`；**每请求**从 sessionStorage 读 token 放 `authorization` 头；`success===false` → reject(errorMsg)；401 → 清 token 跳 `/login`。API 按域拆在 `api/*.js`。
+- 路由 `meta.requiresAuth` 守卫（token 在 sessionStorage）；tabbar 页 `meta.tab`（`/`、`/me`、`/chat`）。`/chat` 目前是骨架，Phase 1 实现。
+- **SSE 必须用 fetch + ReadableStream**：axios 不支持流式响应，EventSource 带不了 authorization 头。
+- 图片：`public/imgs` 种子图与运行期上传落盘同目录，Vite dev 直接伺服；`vite build` 只在构建时拷 public，生产伺服方案未定。
+
+### Spring AI 改造铁律（Phase 1 起，详见 PLAN.md）
+
+1. **工具内绝不读 `UserHolder`**：`.stream()` 的工具循环跑在 Reactor 线程，ThreadLocal 不传播。Controller 在 servlet 线程取 userId，经 `.toolContext(Map.of("userId", id))` 传入；内部读 UserHolder 的 Service 方法加 userId 显式重载。
+2. **LLM 不直接执行下单**：`proposeSeckill` 工具只写 Redis 待确认键（TTL 5min），`POST /agent/order/confirm` 用 GETDEL 原子取键后才调真实秒杀；订单查询必须校验归属（防提示注入 IDOR）。
+
+新增 AI 代码全部放 `com.zhiwei.agent.*` 增量包（config/memory/tool/rag/service/controller/dto）。模型：DeepSeek `deepseek-chat`（OpenAI 兼容接口，`LLM_API_KEY`/`LLM_BASE_URL`）；embedding 走 DashScope `text-embedding-v4`（`DASHSCOPE_API_KEY`）；向量库 RedisVectorStore 复用 6380 的 redis-stack，零迁移。
+
+## 约定与坑
+
+- **版本矩阵锁定**（升级需对照 PLAN.md 验证）：Boot 3.5.16 / MyBatis-Plus 3.5.12（**必须带 `mybatis-plus-jsqlparser`**，3.5.9 起分页解析模块拆分，缺它启动 ClassNotFound）/ Redisson 3.52.0 / springdoc 2.8.17 / Spring AI BOM 1.1.8（仅 dependencyManagement，starter 按 Phase 引入）。
+- Java 文件 Javadoc 统一 `@author xiongjie`、`@since 2026-11-30`。
+- Git：提交信息用中文 conventional 风格（`feat/fix/docs/refactor/build: 中文描述`）；**不加 Co-Authored-By 或任何 AI 署名尾注**，Contributors 只留用户本人。
+- **PowerShell 5.1 写文件禁用 `Set-Content -Encoding utf8`**（带 BOM 会致 javac 失败）；批量改写用 `[System.IO.File]::WriteAllText` + `UTF8Encoding($false)`。
+- 原项目 `D:\backend_study\redis-learn\hm-dianping` 只读对照，不再改动；两后端不可同时运行（同占 8081），数据已隔离（3307/zhiwei、6380）。
+- `.gitattributes` 为 `* text=auto`（LF 入库），不要手改工作区换行符。
