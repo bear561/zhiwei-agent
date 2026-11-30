@@ -15,7 +15,7 @@ spring:
   ai:
     model:
       chat: openai
-      embedding: none   # Phase 1 必须关 embedding 自动装配（DeepSeek 无 embedding 接口），Phase 2 改 openai
+      embedding: openai   # Phase 2：DashScope 兼容模式（中转站无 embedding 接口）
     openai:
       base-url: ${LLM_BASE_URL:https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1}
       api-key: ${LLM_API_KEY}
@@ -25,6 +25,18 @@ spring:
         options:
           model: deepseek-v4.1-flash-1017
           temperature: 0.3
+      embedding:
+        # base-url 不含 /v1，默认 embeddings-path /v1/embeddings 拼出 /compatible-mode/v1/embeddings
+        base-url: https://dashscope.aliyuncs.com/compatible-mode
+        api-key: ${DASHSCOPE_API_KEY}
+        options:
+          model: text-embedding-v4
+    vectorstore:
+      redis:
+        uri: redis://localhost:6380   # 复用业务 redis-stack（RediSearch），默认 6379 是坑
+        initialize-schema: true       # 默认 false，必须显式开
+        index-name: hmdp-index        # 一索引绑定一 embedding 模型，换模型=换名+全量重灌
+        prefix: "hmdp:doc:"
   mvc:
     async:
       request-timeout: 300000   # SSE 长连接 5 分钟
@@ -64,6 +76,9 @@ agent:
   memory:
     ttl-days: 7
     max-messages: 40
+  rag:
+    store: redis          # redis|simple（无 Docker 环境回退 SimpleVectorStore+文件持久化）
+    simple-file: data/simple-vector-store.json
 
 
 

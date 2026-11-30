@@ -7,9 +7,12 @@ import com.zhiwei.agent.tool.SignTools;
 import com.zhiwei.agent.tool.VoucherTools;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
+import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -33,6 +36,7 @@ public class ChatClientConfig {
             3. 用户未提供坐标时，搜索附近店铺默认使用经度 x=120.149993、纬度 y=30.334229。
             4. 用中文回答，简洁友好，适合手机阅读；推荐店铺时给出名称、人均价格、评分，附近搜索附距离。
             5. 你只提供信息查询和签到，不执行任何下单、支付或退款操作。
+            6. 推荐店铺时引用知识库（探店笔记/店铺文档）并注明店名；知识库与工具实时数据（库存/价格）冲突时以工具为准。
             """;
 
     @Bean
@@ -44,12 +48,17 @@ public class ChatClientConfig {
     }
 
     @Bean
-    public ChatClient explorerChatClient(ChatModel chatModel, ChatMemory chatMemory,
+    public ChatClient explorerChatClient(ChatModel chatModel, ChatMemory chatMemory, VectorStore vectorStore,
                                          ShopTools shopTools, BlogTools blogTools,
                                          VoucherTools voucherTools, SignTools signTools) {
         return ChatClient.builder(chatModel)
                 .defaultSystem(EXPLORER_SYSTEM_PROMPT)
-                .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                .defaultAdvisors(
+                        MessageChatMemoryAdvisor.builder(chatMemory).build(),
+                        // Phase 2：RAG 检索增强（topK 4 / 阈值 0.5）
+                        QuestionAnswerAdvisor.builder(vectorStore)
+                                .searchRequest(SearchRequest.builder().topK(4).similarityThreshold(0.5).build())
+                                .build())
                 .defaultTools(shopTools, blogTools, voucherTools, signTools)
                 .build();
     }
