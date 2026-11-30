@@ -35,6 +35,9 @@ public class IngestionService {
 
     private static final String STATS_KEY = "agent:rag:stats";
 
+    /** DashScope 兼容模式 embedding 单请求条数上限 */
+    private static final int EMBED_BATCH_SIZE = 10;
+
     @Resource
     private VectorStore vectorStore;
 
@@ -60,7 +63,10 @@ public class IngestionService {
 
         List<Document> docs = new ArrayList<>(documentBuilder.shopDocuments(shops));
         docs.addAll(documentBuilder.blogDocuments(blogs, shopIndex));
-        vectorStore.add(docs);
+        // DashScope 兼容模式单请求 input ≤10 条；默认 BatchingStrategy 按 token 切不按条数切，须按条分批
+        for (int i = 0; i < docs.size(); i += EMBED_BATCH_SIZE) {
+            vectorStore.add(docs.subList(i, Math.min(i + EMBED_BATCH_SIZE, docs.size())));
+        }
         if (vectorStore instanceof SimpleVectorStore simple) {
             simple.save(new File(simpleFile));
         }
