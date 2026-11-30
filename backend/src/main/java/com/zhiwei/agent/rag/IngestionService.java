@@ -68,7 +68,13 @@ public class IngestionService {
             vectorStore.add(docs.subList(i, Math.min(i + EMBED_BATCH_SIZE, docs.size())));
         }
         if (vectorStore instanceof SimpleVectorStore simple) {
-            simple.save(new File(simpleFile));
+            // SimpleVectorStore.save 不建父目录，须先 mkdirs
+            File persisted = new File(simpleFile);
+            File parent = persisted.getParentFile();
+            if (parent != null) {
+                parent.mkdirs();
+            }
+            simple.save(persisted);
         }
 
         Map<String, Object> stats = new HashMap<>();

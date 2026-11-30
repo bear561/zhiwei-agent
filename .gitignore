@@ -41,3 +41,4 @@ logs/
 .git.bak/
 node_modules/
 dist/
+data/
