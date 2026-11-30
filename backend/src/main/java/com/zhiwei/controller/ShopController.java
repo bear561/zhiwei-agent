@@ -1,12 +1,9 @@
 package com.zhiwei.controller;
 
 
-import cn.hutool.core.util.StrUtil;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zhiwei.dto.Result;
 import com.zhiwei.entity.Shop;
 import com.zhiwei.service.IShopService;
-import com.zhiwei.utils.SystemConstants;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.annotation.Resource;
@@ -89,11 +86,7 @@ public class ShopController {
             @RequestParam(value = "name", required = false) String name,
             @RequestParam(value = "current", defaultValue = "1") Integer current
     ) {
-        // 根据类型分页查询
-        Page<Shop> page = shopService.query()
-                .like(StrUtil.isNotBlank(name), "name", name)
-                .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
-        // 返回数据
-        return Result.ok(page.getRecords());
+        // 查询已下沉 Service（与 Agent 工具共用单一代码路径）
+        return shopService.queryShopByName(name, current);
     }
 }

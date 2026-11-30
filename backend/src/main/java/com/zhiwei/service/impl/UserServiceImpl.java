@@ -177,8 +177,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
     @Override
     public Result sign() {
-        // 获取当前登录的用户
-        Long userId = UserHolder.getUser().getId();
+        // 获取当前登录的用户（servlet 线程），委托显式 userId 重载
+        return sign(UserHolder.getUser().getId());
+    }
+
+    @Override
+    public Result sign(Long userId) {
         LocalDateTime now = LocalDateTime.now();
         //获取日期
         String keyPrefix = now.format(DateTimeFormatter.ofPattern(":yyyyMM"));
@@ -193,8 +197,13 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
     @Override
     public Result getSignCount() {
+        // servlet 线程取当前用户，委托显式 userId 重载
+        return getSignCount(UserHolder.getUser().getId());
+    }
+
+    @Override
+    public Result getSignCount(Long userId) {
         // 1.从redis拿到sign
-        Long userId = UserHolder.getUser().getId();
         String dataSub = LocalDateTime.now().format(DateTimeFormatter.ofPattern(":yyyyMM"));
         int dayOfMonth = LocalDateTime.now().getDayOfMonth();
         String key = RedisConstants.USER_SIGN_KEY + userId + dataSub;

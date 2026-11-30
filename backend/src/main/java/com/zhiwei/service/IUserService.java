@@ -28,4 +28,9 @@ public interface IUserService extends IService<User> {
     Result sign();
 
     Result getSignCount();
+
+    //显式 userId 重载：供 Agent 工具在 Reactor 线程调用（ThreadLocal 不传播，铁律 1）
+    Result sign(Long userId);
+
+    Result getSignCount(Long userId);
 }

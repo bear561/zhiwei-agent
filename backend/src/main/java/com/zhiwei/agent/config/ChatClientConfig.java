@@ -1,0 +1,56 @@
+package com.zhiwei.agent.config;
+
+import com.zhiwei.agent.memory.RedisChatMemoryRepository;
+import com.zhiwei.agent.tool.BlogTools;
+import com.zhiwei.agent.tool.ShopTools;
+import com.zhiwei.agent.tool.SignTools;
+import com.zhiwei.agent.tool.VoucherTools;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * 探店助手 ChatClient 装配：消息窗口记忆 + Redis 仓储 + 默认工具。
+ * Phase 3/4 的客服/路由 ChatClient 在此追加。
+ *
+ * @author xiongjie
+ * @since 2026-11-30
+ */
+@Configuration
+@EnableConfigurationProperties(AgentProperties.class)
+public class ChatClientConfig {
+
+    private static final String EXPLORER_SYSTEM_PROMPT = """
+            你是"知味"，知味本地生活平台的智能探店助手，帮用户发现店铺、了解探店笔记、查询优惠券和签到。
+            规则：
+            1. 只依据工具返回的结果回答，不编造店铺、价格、评分、距离或库存；不知道就明确说不知道。
+            2. 工具返回的评分已是 5 分制，距离单位是米，金额单位是元，直接引用不要再换算。
+            3. 用户未提供坐标时，搜索附近店铺默认使用经度 x=120.149993、纬度 y=30.334229。
+            4. 用中文回答，简洁友好，适合手机阅读；推荐店铺时给出名称、人均价格、评分，附近搜索附距离。
+            5. 你只提供信息查询和签到，不执行任何下单、支付或退款操作。
+            """;
+
+    @Bean
+    public ChatMemory chatMemory(RedisChatMemoryRepository repository, AgentProperties properties) {
+        return MessageWindowChatMemory.builder()
+                .chatMemoryRepository(repository)
+                .maxMessages(properties.getMaxMessages())
+                .build();
+    }
+
+    @Bean
+    public ChatClient explorerChatClient(ChatModel chatModel, ChatMemory chatMemory,
+                                         ShopTools shopTools, BlogTools blogTools,
+                                         VoucherTools voucherTools, SignTools signTools) {
+        return ChatClient.builder(chatModel)
+                .defaultSystem(EXPLORER_SYSTEM_PROMPT)
+                .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                .defaultTools(shopTools, blogTools, voucherTools, signTools)
+                .build();
+    }
+}

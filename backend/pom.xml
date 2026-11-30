@@ -119,6 +119,12 @@
             <version>3.52.0</version>
         </dependency>
 
+        <!-- Spring AI OpenAI 兼容模型接入（DeepSeek），版本走 spring-ai-bom（Phase 1） -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+
     </dependencies>
 
     <build>

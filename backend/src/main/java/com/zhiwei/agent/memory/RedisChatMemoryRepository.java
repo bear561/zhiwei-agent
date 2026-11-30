@@ -1,0 +1,129 @@
+package com.zhiwei.agent.memory;
+
+import cn.hutool.json.JSONUtil;
+import com.zhiwei.agent.config.AgentProperties;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import org.springframework.ai.chat.memory.ChatMemoryRepository;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Component;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 基于 Redis LIST 的聊天记忆仓储（Spring AI 1.1 无内置 Redis 实现）。
+ * 键：agent:chat:mem:&lt;conversationId&gt;，元素为 JSON {messageType, text}；
+ * saveAll 用 pipeline DEL+RPUSH+EXPIRE 原子重写；遍历用 SCAN 不用 KEYS。
+ *
+ * @author xiongjie
+ * @since 2026-11-30
+ */
+@Component
+public class RedisChatMemoryRepository implements ChatMemoryRepository {
+
+    private static final String KEY_PREFIX = "agent:chat:mem:";
+
+    private final StringRedisTemplate stringRedisTemplate;
+    private final long ttlSeconds;
+
+    public RedisChatMemoryRepository(StringRedisTemplate stringRedisTemplate, AgentProperties properties) {
+        this.stringRedisTemplate = stringRedisTemplate;
+        this.ttlSeconds = Duration.ofDays(properties.getTtlDays()).getSeconds();
+    }
+
+    @Override
+    public List<String> findConversationIds() {
+        return scanConversationIds(KEY_PREFIX + "*");
+    }
+
+    /**
+     * 只列指定用户的会话（conversationId 约定 userId:客户端id，防跨用户读历史）
+     */
+    public List<String> findConversationIdsByUser(Long userId) {
+        return scanConversationIds(KEY_PREFIX + userId + ":*");
+    }
+
+    private List<String> scanConversationIds(String pattern) {
+        List<String> ids = new ArrayList<>();
+        ScanOptions options = ScanOptions.scanOptions().match(pattern).count(200).build();
+        try (Cursor<String> cursor = stringRedisTemplate.scan(options)) {
+            while (cursor.hasNext()) {
+                ids.add(cursor.next().substring(KEY_PREFIX.length()));
+            }
+        }
+        return ids;
+    }
+
+    @Override
+    public List<Message> findByConversationId(String conversationId) {
+        List<String> entries = stringRedisTemplate.opsForList().range(KEY_PREFIX + conversationId, 0, -1);
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        List<Message> messages = new ArrayList<>(entries.size());
+        for (String json : entries) {
+            Message message = toMessage(JSONUtil.toBean(json, MemoryEntry.class));
+            if (message != null) {
+                messages.add(message);
+            }
+        }
+        return messages;
+    }
+
+    private Message toMessage(MemoryEntry entry) {
+        if (entry == null || entry.getText() == null) {
+            return null;
+        }
+        return switch (entry.getMessageType()) {
+            case "USER" -> new UserMessage(entry.getText());
+            case "ASSISTANT" -> new AssistantMessage(entry.getText());
+            case "SYSTEM" -> new SystemMessage(entry.getText());
+            // TOOL 等中间消息不进长期记忆
+            default -> null;
+        };
+    }
+
+    @Override
+    public void saveAll(String conversationId, List<Message> messages) {
+        byte[] rawKey = (KEY_PREFIX + conversationId).getBytes(StandardCharsets.UTF_8);
+        byte[][] rawValues = messages.stream()
+                .map(m -> JSONUtil.toJsonStr(new MemoryEntry(m.getMessageType().name(), m.getText()))
+                        .getBytes(StandardCharsets.UTF_8))
+                .toArray(byte[][]::new);
+        stringRedisTemplate.executePipelined((RedisCallback<Object>) connection -> {
+            connection.keyCommands().del(rawKey);
+            if (rawValues.length > 0) {
+                connection.listCommands().rPush(rawKey, rawValues);
+            }
+            connection.keyCommands().expire(rawKey, ttlSeconds);
+            return null;
+        });
+    }
+
+    @Override
+    public void deleteByConversationId(String conversationId) {
+        stringRedisTemplate.delete(KEY_PREFIX + conversationId);
+    }
+
+    /**
+     * LIST 元素序列化结构
+     */
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class MemoryEntry {
+        private String messageType;
+        private String text;
+    }
+}

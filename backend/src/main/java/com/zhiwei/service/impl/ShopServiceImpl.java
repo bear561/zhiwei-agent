@@ -275,4 +275,13 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         return Result.ok(shops);
     }
 
+    @Override
+    public Result queryShopByName(String name, Integer current) {
+        // 根据名称关键字分页查询（原 ShopController 内联查询下沉，Agent 工具复用）
+        Page<Shop> page = query()
+                .like(StrUtil.isNotBlank(name), "name", name)
+                .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
+        return Result.ok(page.getRecords());
+    }
+
 }

@@ -12,6 +12,21 @@ spring:
   jackson:
     default-property-inclusion: non_null # JSON处理时忽略非空字段
 
+  ai:
+    model:
+      chat: openai
+      embedding: none   # Phase 1 必须关 embedding 自动装配（DeepSeek 无 embedding 接口），Phase 2 改 openai
+    openai:
+      base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+      api-key: ${LLM_API_KEY}
+      chat:
+        options:
+          model: deepseek-chat
+          temperature: 0.3
+  mvc:
+    async:
+      request-timeout: 300000   # SSE 长连接 5 分钟
+
   data:
     redis:
       host: localhost
@@ -41,6 +56,12 @@ springdoc:
 zhiwei:
   upload:
     image-dir: D:/projects/ZhiWei/frontend/public/imgs/
+
+# Agent 聊天记忆（Redis LIST，Phase 1）
+agent:
+  memory:
+    ttl-days: 7
+    max-messages: 40
 
 
 
