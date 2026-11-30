@@ -74,7 +74,7 @@ resources：`seckill.lua` / `unlock.lua`、`mapper/VoucherMapper.xml`（namespac
 1. **工具内绝不读 `UserHolder`**：`.stream()` 的工具循环跑在 Reactor 线程，ThreadLocal 不传播。Controller 在 servlet 线程取 userId，经 `.toolContext(Map.of("userId", id))` 传入；内部读 UserHolder 的 Service 方法加 userId 显式重载。
 2. **LLM 不直接执行下单**：`proposeSeckill` 工具只写 Redis 待确认键（TTL 5min），`POST /agent/order/confirm` 用 GETDEL 原子取键后才调真实秒杀；订单查询必须校验归属（防提示注入 IDOR）。
 
-新增 AI 代码全部放 `com.zhiwei.agent.*` 增量包（config/memory/tool/rag/service/controller/dto）。模型：DeepSeek `deepseek-chat`（OpenAI 兼容接口，`LLM_API_KEY`/`LLM_BASE_URL`）；embedding 走 DashScope `text-embedding-v4`（`DASHSCOPE_API_KEY`）；向量库 RedisVectorStore 复用 6380 的 redis-stack，零迁移。
+新增 AI 代码全部放 `com.zhiwei.agent.*` 增量包（config/memory/tool/rag/service/controller/dto）。聊天模型走用户中转站（OpenAI 兼容，`LLM_API_KEY`/`LLM_BASE_URL`），当前 `deepseek-v4.1-flash-1017`（思考型模型，回答前有数秒思考延迟）；**base-url 已含 `/v1`，yaml 须配 `completions-path: /chat/completions`**，否则 Spring AI 默认拼出双重 /v1 → 404。embedding 走 DashScope `text-embedding-v4`（`DASHSCOPE_API_KEY`，Phase 2）；向量库 RedisVectorStore 复用 6380 的 redis-stack，零迁移。
 
 ## 约定与坑
 
@@ -83,6 +83,6 @@ resources：`seckill.lua` / `unlock.lua`、`mapper/VoucherMapper.xml`（namespac
 - Git：提交信息用中文 conventional 风格（`feat/fix/docs/refactor/build: 中文描述`）；**不加 Co-Authored-By 或任何 AI 署名尾注**，Contributors 只留用户本人。
 - **PowerShell 5.1 写文件禁用 `Set-Content -Encoding utf8`**（带 BOM 会致 javac 失败）；批量改写用 `[System.IO.File]::WriteAllText` + `UTF8Encoding($false)`。
 - **本机机器级 `JAVA_HOME` 值带字面引号**（`"D:\JDK21"`），git-bash 下 mvn 脚本 cd 失败；临时覆盖 `JAVA_HOME='D:\JDK21' mvn ...`，根治需管理员执行 `[Environment]::SetEnvironmentVariable('JAVA_HOME','D:\JDK21','Machine')`。
-- 后端启动需用户级环境变量 `LLM_API_KEY`（Phase 1 起，yaml 无默认值，缺失即启动失败）；`DB_PASSWORD` 可从根目录 `.env` 导入当前会话。
+- 后端启动需 `LLM_API_KEY` 与 `DB_PASSWORD`（yaml 无默认值，缺失即启动失败）；两者可从根目录 `.env` 取值，但**必须 `export` 后再起 java**（`VAR=值 && java` 写法变量不进子进程环境，症状是启动正常但 DB 全部 Access denied）。
 - 原项目 `D:\backend_study\redis-learn\hm-dianping` 只读对照，不再改动；两后端不可同时运行（同占 8081），数据已隔离（3307/zhiwei、6380）。
 - `.gitattributes` 为 `* text=auto`（LF 入库），不要手改工作区换行符。

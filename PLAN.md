@@ -160,7 +160,7 @@ volumes:
 
 ## Phase 1 — 智能探店助手（Tool Calling + SSE + Redis 聊天记忆）
 
-> **实施状态（2026-11-30）**：代码已完成并通过编译门禁（后端 `mvn clean package -DskipTests` / 前端 `vite build`）。运行期验证待两项环境就绪：① Docker Desktop 启动（compose 起 MySQL/redis-stack）；② 用户级环境变量 `LLM_API_KEY`（DeepSeek Key，yaml 无默认值，缺失则启动失败）。另发现机器级 `JAVA_HOME` 值带字面引号（`"D:\JDK21"`）致 mvn 脚本失败，需管理员修正为 `D:\JDK21`。
+> **实施状态（2026-12-01）**：✅ 已完成并通过全部运行期验证——SSE 流式 + done 事件、GEO/名称搜索工具链（boundedElastic 线程 SQL 痕迹）、多轮指代记忆、签到 ToolContext（Bitmap 落位）、会话列表/删除归属校验、无 token 401、**重启后记忆留存**、**Vite 代理 SSE 直通**。聊天模型走用户中转站 `token-plan.maas.qianwenaiapi.com/compatible-mode/v1` 的 `deepseek-v4.1-flash-1017`（思考型，回答前有数秒延迟；中转站无 deepseek-chat）；base-url 已含 /v1，须配 `completions-path: /chat/completions` 避免双重 /v1。环境注记：机器级 `JAVA_HOME` 值带字面引号（`"D:\JDK21"`）致 mvn 脚本失败，需管理员修正为 `D:\JDK21`；bash 给 java 传环境变量必须 `export`（`VAR=值 && java` 不导出到子进程）。
 
 **依赖**：`spring-ai-starter-model-openai`（版本走 BOM）。
 
