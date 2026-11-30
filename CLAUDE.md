@@ -74,7 +74,7 @@ resources：`seckill.lua` / `unlock.lua`、`mapper/VoucherMapper.xml`（namespac
 1. **工具内绝不读 `UserHolder`**：`.stream()` 的工具循环跑在 Reactor 线程，ThreadLocal 不传播。Controller 在 servlet 线程取 userId，经 `.toolContext(Map.of("userId", id))` 传入；内部读 UserHolder 的 Service 方法加 userId 显式重载。
 2. **LLM 不直接执行下单**：`proposeSeckill` 工具只写 Redis 待确认键（TTL 5min），`POST /agent/order/confirm` 用 GETDEL 原子取键后才调真实秒杀；订单查询必须校验归属（防提示注入 IDOR）。
 
-新增 AI 代码全部放 `com.zhiwei.agent.*` 增量包（config/memory/tool/rag/service/controller/dto）。聊天模型走用户中转站（OpenAI 兼容，`LLM_API_KEY`/`LLM_BASE_URL`），当前 `deepseek-v4.1-flash-1017`（思考型模型，回答前有数秒思考延迟）；**base-url 已含 `/v1`，yaml 须配 `completions-path: /chat/completions`**，否则 Spring AI 默认拼出双重 /v1 → 404。embedding 走 DashScope `text-embedding-v4`（`DASHSCOPE_API_KEY`，Phase 2）；向量库 RedisVectorStore 复用 6380 的 redis-stack，零迁移。
+新增 AI 代码全部放 `com.zhiwei.agent.*` 增量包（config/memory/tool/rag/service/controller/dto）。聊天模型走用户中转站（OpenAI 兼容，`LLM_API_KEY`/`LLM_BASE_URL`），当前 `deepseek-v4.1-flash-1017`（思考型模型，回答前有数秒思考延迟）；**base-url 已含 `/v1`，yaml 须配 `completions-path: /chat/completions`**，否则 Spring AI 默认拼出双重 /v1 → 404。embedding 走百炼 DashScope `text-embedding-v4`（`DASHSCOPE_API_KEY`；**单请求 ≤10 条，灌库按条分批**）；向量库 RedisVectorStore 复用 6380 的 redis-stack（yaml 须显式 `uri`，默认 6379），`agent.rag.store=simple` 可回退文件持久化（save 前须 mkdirs）。
 
 ## 约定与坑
 

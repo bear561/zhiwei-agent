@@ -203,7 +203,7 @@ agent.memory: { ttl-days: 7, max-messages: 40 }
 
 ## Phase 2 — RAG 点评知识库（RedisVectorStore）
 
-> **实施状态（2026-12-01）**：代码已完成并通过编译门禁。运行期验证待 `DASHSCOPE_API_KEY`（.env 或用户级；中转站无 embedding 接口，实测 text-embedding-v4/v3 均 model_not_found）。实现注记：`QuestionAnswerAdvisor` 在独立 artifact `spring-ai-advisors-vector-store`（starter 不传递引入）；redis vectorstore 须显式 `uri: redis://localhost:6380`（默认 6379）；自定义 VectorStore Bean 声明 metadata 过滤字段（tag docType/area、numeric shopId/typeId）。
+> **实施状态（2026-12-01）**：✅ 已完成并通过全部运行期验证——灌库 22 文档（14 shop + 6 blog 切块）、`FT._LIST` 见 hmdp-index、`hmdp:doc:*` 22 键、"适合约会的安静咖啡馆"语义命中浪漫花园餐厅笔记（无关键词重叠）、对话引用知识库店名且与工具冲突时以工具为准（种子笔记店名与 shop 表不一致被模型如实标注）、`agent.rag.store=simple` 回退灌库/搜索/文件持久化全通。实现注记：`QuestionAnswerAdvisor` 在独立 artifact `spring-ai-advisors-vector-store`（starter 不传递引入）；redis vectorstore 须显式 `uri: redis://localhost:6380`（默认 6379）；自定义 VectorStore Bean 声明 metadata 过滤字段（tag docType/area、numeric shopId/typeId）；DashScope 兼容模式单请求 embedding ≤10 条须按条分批；`SimpleVectorStore.save` 不建父目录须先 mkdirs。中转站无 embedding 接口（8 个别名实测 model_not_found），embedding 走百炼 DashScope。
 
 **部署**：redis-stack 已在 Phase 0 由 docker-compose 就位（宿主 6380，Insight 8001），本阶段**零迁移**，直接启用 RediSearch 向量能力。
 
