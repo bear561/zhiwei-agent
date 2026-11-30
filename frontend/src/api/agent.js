@@ -1,0 +1,62 @@
+import http from './http'
+import router from '@/router'
+
+export const conversations = () => http.get('/agent/conversations')
+export const deleteConversation = id => http.delete(`/agent/conversations/${encodeURIComponent(id)}`)
+
+// SSE 必须用 fetch + ReadableStream：axios 实例不支持流式响应，EventSource 带不了 authorization 头。
+// 事件契约：message 逐 chunk（data 可能多行，按 SSE 语义用 \n 重组）、done 带完整 conversationId、error 带原因。
+export async function streamChat({ message, conversationId, onChunk, onDone, onError, signal }) {
+  let resp
+  try {
+    resp = await fetch('/api/agent/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        authorization: sessionStorage.getItem('token') || ''
+      },
+      body: JSON.stringify({ message, conversationId }),
+      signal
+    })
+  } catch (e) {
+    if (e.name !== 'AbortError') onError?.(new Error('网络异常，请稍后重试'))
+    return
+  }
+  if (resp.status === 401) {
+    sessionStorage.removeItem('token')
+    router.replace('/login')
+    onError?.(new Error('请先登录'))
+    return
+  }
+  if (!resp.ok || !resp.body) {
+    onError?.(new Error(`请求失败（${resp.status}）`))
+    return
+  }
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      let sep
+      while ((sep = buf.indexOf('\n\n')) >= 0) {
+        const raw = buf.slice(0, sep)
+        buf = buf.slice(sep + 2)
+        let event = 'message'
+        const dataLines = []
+        for (const line of raw.split('\n')) {
+          if (line.startsWith('event:')) event = line.slice(6).trim()
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
+        }
+        const data = dataLines.join('\n')
+        if (event === 'message') onChunk?.(data)
+        else if (event === 'done') onDone?.(data)
+        else if (event === 'error') onError?.(new Error(data || '服务异常'))
+      }
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') onError?.(new Error('连接中断，请重试'))
+  }
+}
