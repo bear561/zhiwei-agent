@@ -160,6 +160,8 @@ volumes:
 
 ## Phase 1 — 智能探店助手（Tool Calling + SSE + Redis 聊天记忆）
 
+> **实施状态（2026-11-30）**：代码已完成并通过编译门禁（后端 `mvn clean package -DskipTests` / 前端 `vite build`）。运行期验证待两项环境就绪：① Docker Desktop 启动（compose 起 MySQL/redis-stack）；② 用户级环境变量 `LLM_API_KEY`（DeepSeek Key，yaml 无默认值，缺失则启动失败）。另发现机器级 `JAVA_HOME` 值带字面引号（`"D:\JDK21"`）致 mvn 脚本失败，需管理员修正为 `D:\JDK21`。
+
 **依赖**：`spring-ai-starter-model-openai`（版本走 BOM）。
 
 **配置**（application.yaml）：
