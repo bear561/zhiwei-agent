@@ -63,6 +63,7 @@ public class IngestionService {
 
         List<Document> docs = new ArrayList<>(documentBuilder.shopDocuments(shops));
         docs.addAll(documentBuilder.blogDocuments(blogs, shopIndex));
+        docs.addAll(documentBuilder.ruleDocuments());
         // DashScope 兼容模式单请求 input ≤10 条；默认 BatchingStrategy 按 token 切不按条数切，须按条分批
         for (int i = 0; i < docs.size(); i += EMBED_BATCH_SIZE) {
             vectorStore.add(docs.subList(i, Math.min(i + EMBED_BATCH_SIZE, docs.size())));

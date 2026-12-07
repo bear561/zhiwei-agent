@@ -14,7 +14,7 @@ import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
-import org.springframework.aop.framework.AopContext;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.stream.*;
@@ -198,11 +198,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             log.error("不允许重复下单");
             return;
         }
-        //获取代理对象
+        //自注入代理保证 @Transactional 生效（消费线程不能用 AopContext）
         try {
-            proxy.createVoucherOrder(voucherOrder);
-        } catch (IllegalStateException e) {
-            throw new RuntimeException(e);
+            self.createVoucherOrder(voucherOrder);
         } finally {
             //释放锁
             lock.unlock();
@@ -263,11 +261,19 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         SECKILL_SCRIPT.setLocation(new ClassPathResource("seckill.lua"));
         SECKILL_SCRIPT.setResultType(Long.class);
     }
-    private volatile IVoucherOrderService proxy;
+    // 自注入事务代理（@Lazy 破循环）：消费线程无 AopContext（ThreadLocal），取代共享 mutable proxy 字段
+    @Resource
+    @Lazy
+    private IVoucherOrderService self;
+
+    @Override
     public Result seckillVoucher(Long voucherId) {
-        Long userId = UserHolder.getUser().getId();
-        // 代理赋值必须先于 Lua XADD：消费线程见到消息时 proxy 必已就绪（volatile 保证可见性）
-        proxy = (IVoucherOrderService) AopContext.currentProxy();
+        // servlet 线程取当前用户，委托显式 userId 重载
+        return seckillVoucher(voucherId, UserHolder.getUser().getId());
+    }
+
+    @Override
+    public Result seckillVoucher(Long voucherId, Long userId) {
         long orderId = redisIdWorker.nextId("order");
         // 1.执行lua脚本
         Long result = stringRedisTemplate.execute(

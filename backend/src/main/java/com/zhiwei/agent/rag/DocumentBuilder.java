@@ -56,6 +56,29 @@ public class DocumentBuilder {
         return docs;
     }
 
+    /**
+     * 业务规则文档（Phase 3）：classpath rag/rules.md，docType=rule 供客服 QA advisor 过滤检索
+     */
+    public List<Document> ruleDocuments() {
+        String text;
+        try (var in = new org.springframework.core.io.ClassPathResource("rag/rules.md").getInputStream()) {
+            text = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("读取 rag/rules.md 失败", e);
+        }
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("docType", "rule");
+        if (text.length() > SPLIT_THRESHOLD) {
+            List<Document> chunks = splitter.apply(List.of(new Document(text, metadata)));
+            List<Document> docs = new ArrayList<>(chunks.size());
+            for (int i = 0; i < chunks.size(); i++) {
+                docs.add(new Document("rules-c" + i, chunks.get(i).getText(), chunks.get(i).getMetadata()));
+            }
+            return docs;
+        }
+        return List.of(new Document("rules-main", text, metadata));
+    }
+
     public List<Document> blogDocuments(List<Blog> blogs, Map<Long, Shop> shopIndex) {
         List<Document> docs = new ArrayList<>();
         for (Blog blog : blogs) {

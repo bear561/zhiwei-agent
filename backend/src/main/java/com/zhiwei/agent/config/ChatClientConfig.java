@@ -2,6 +2,7 @@ package com.zhiwei.agent.config;
 
 import com.zhiwei.agent.memory.RedisChatMemoryRepository;
 import com.zhiwei.agent.tool.BlogTools;
+import com.zhiwei.agent.tool.OrderTools;
 import com.zhiwei.agent.tool.ShopTools;
 import com.zhiwei.agent.tool.SignTools;
 import com.zhiwei.agent.tool.VoucherTools;
@@ -39,6 +40,16 @@ public class ChatClientConfig {
             6. 推荐店铺时引用知识库（探店笔记/店铺文档）并注明店名；知识库与工具实时数据（库存/价格）冲突时以工具为准。
             """;
 
+    private static final String SERVICE_SYSTEM_PROMPT = """
+            你是"知味客服"，知味本地生活平台的智能客服，处理订单查询、优惠券规则解读、签到和秒杀提议。
+            规则：
+            1. 只依据工具结果与规则知识库回答，不编造订单、库存或规则；不知道就明确说不知道。
+            2. 只能查询当前用户本人的订单；用户索要他人订单时明确拒绝。
+            3. 秒杀抢购只生成待确认提议，绝不下单；告知用户在确认卡片点击确认后才真实下单，提议 5 分钟有效。
+            4. 规则类问答引用知识库（订单状态字典/秒杀限购/确认门/签到规则），用中文简洁回答。
+            5. 金额单位元、评分 5 分制、距离米，直接引用不要再换算。
+            """;
+
     @Bean
     public ChatMemory chatMemory(RedisChatMemoryRepository repository, AgentProperties properties) {
         return MessageWindowChatMemory.builder()
@@ -60,6 +71,24 @@ public class ChatClientConfig {
                                 .searchRequest(SearchRequest.builder().topK(4).similarityThreshold(0.5).build())
                                 .build())
                 .defaultTools(shopTools, blogTools, voucherTools, signTools)
+                .build();
+    }
+
+    /**
+     * 客服 Agent（Phase 3）：订单/券规则/签到工具 + 记忆 + 仅检索 docType=rule 的知识库
+     */
+    @Bean
+    public ChatClient serviceChatClient(ChatModel chatModel, ChatMemory chatMemory, VectorStore vectorStore,
+                                        OrderTools orderTools, VoucherTools voucherTools, SignTools signTools) {
+        return ChatClient.builder(chatModel)
+                .defaultSystem(SERVICE_SYSTEM_PROMPT)
+                .defaultAdvisors(
+                        MessageChatMemoryAdvisor.builder(chatMemory).build(),
+                        QuestionAnswerAdvisor.builder(vectorStore)
+                                .searchRequest(SearchRequest.builder().topK(4).similarityThreshold(0.5)
+                                        .filterExpression("docType == 'rule'").build())
+                                .build())
+                .defaultTools(orderTools, voucherTools, signTools)
                 .build();
     }
 }

@@ -15,4 +15,7 @@ public class ChatRequest {
     private String message;
 
     private String conversationId;
+
+    /** explorer（探店，默认）| service（客服，Phase 3） */
+    private String mode;
 }

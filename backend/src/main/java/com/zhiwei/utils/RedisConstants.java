@@ -21,4 +21,8 @@ public class RedisConstants {
     public static final String USER_SIGN_KEY = "sign:";
 
     public static final String SHOP_TYPE_LIST = "cache:shopTypeList";
+
+    // Agent 秒杀待确认提议键（Phase 3 确认门）：agent:confirm:<userId>:<voucherId>
+    public static final String AGENT_CONFIRM_KEY = "agent:confirm:";
+    public static final Long AGENT_CONFIRM_TTL = 5L;
 }
