@@ -5,22 +5,40 @@
         <span class="new-chat" @click="newConversation">新对话</span>
       </template>
     </van-nav-bar>
+    <van-tabs v-model:active="mode" shrink color="#ff6633" title-active-color="#ff6633">
+      <van-tab title="探店助手" name="explorer" />
+      <van-tab title="智能客服" name="service" />
+    </van-tabs>
 
     <div ref="bodyRef" class="chat-body">
       <div v-if="messages.length === 0" class="welcome">
         <p class="hello">你好，我是知味 🍜</p>
-        <p class="muted">可以问我附近店铺、优惠券、热门探店笔记，也能帮你签到</p>
+        <p class="muted">探店模式找店看笔记，客服模式查订单问规则、提议抢券</p>
         <div class="chips">
           <van-tag v-for="q in samples" :key="q" plain type="primary" size="large" @click="send(q)">{{ q }}</van-tag>
         </div>
       </div>
-      <div v-for="(m, i) in messages" :key="i" class="msg-row" :class="m.role">
-        <div class="bubble">
-          <span v-if="m.content" class="text">{{ m.content }}</span>
-          <van-loading v-else-if="m.pending" size="14" />
-          <p v-if="m.error" class="error-text">{{ m.error }}</p>
+      <template v-for="(m, i) in messages" :key="i">
+        <div v-if="m.role === 'confirm'" class="confirm-card">
+          <p class="cc-title">🎫 {{ m.proposal.voucherName }}</p>
+          <p class="cc-meta">售价 {{ m.proposal.price }} 元 · 库存 {{ m.proposal.stock }}</p>
+          <p class="cc-note">提议 5 分钟内有效，点击确认后才真实下单</p>
+          <div v-if="m.state === 'pending'" class="cc-actions">
+            <van-button size="small" type="primary" @click="doConfirm(m)">确认下单</van-button>
+            <van-button size="small" @click="m.state = 'cancelled'">取消</van-button>
+          </div>
+          <p v-else class="cc-result" :class="m.state">
+            {{ m.state === 'doing' ? '下单中…' : m.state === 'cancelled' ? '已取消' : m.result }}
+          </p>
         </div>
-      </div>
+        <div v-else class="msg-row" :class="m.role">
+          <div class="bubble">
+            <span v-if="m.content" class="text">{{ m.content }}</span>
+            <van-loading v-else-if="m.pending" size="14" />
+            <p v-if="m.error" class="error-text">{{ m.error }}</p>
+          </div>
+        </div>
+      </template>
     </div>
 
     <div class="chat-input">
@@ -32,15 +50,16 @@
 
 <script setup>
 import { nextTick, onBeforeUnmount, reactive, ref } from 'vue'
-import { streamChat } from '@/api/agent'
+import { streamChat, confirmOrder as confirmOrderApi } from '@/api/agent'
 
-const samples = ['附近有什么好吃的川菜？', '推荐几篇热门探店笔记', '帮我签到']
+const samples = ['附近有什么好吃的川菜？', '我的订单状态', '帮我抢一张秒杀券']
 const draft = ref('')
 const messages = ref([])
 const streaming = ref(false)
+const mode = ref('explorer')
 const bodyRef = ref(null)
 
-// 客户端会话 id：服务端拼 userId 前缀作为记忆键；新对话即更换 id
+// 客户端会话 id：服务端拼 userId 前缀作为记忆键；新对话即更换 id（跨模式共享记忆）
 let clientId = sessionStorage.getItem('chatClientId') || newClientId()
 let controller = null
 
@@ -70,8 +89,13 @@ async function send(text) {
   await streamChat({
     message,
     conversationId: clientId,
+    mode: mode.value,
     signal: controller.signal,
     onChunk: t => { reply.content += t; reply.pending = false; scrollBottom() },
+    onConfirm: data => {
+      messages.value.push(reactive({ role: 'confirm', proposal: JSON.parse(data), state: 'pending', result: '' }))
+      scrollBottom()
+    },
     onDone: () => { reply.pending = false; streaming.value = false; scrollBottom() },
     onError: e => { reply.pending = false; reply.error = e.message; streaming.value = false; scrollBottom() }
   })
@@ -80,6 +104,19 @@ async function send(text) {
     reply.pending = false
     streaming.value = false
   }
+}
+
+async function doConfirm(card) {
+  card.state = 'doing'
+  try {
+    const r = await confirmOrderApi(card.proposal.voucherId)
+    card.state = 'done'
+    card.result = `下单成功，订单号 ${r.data}`
+  } catch (e) {
+    card.state = 'failed'
+    card.result = e.message
+  }
+  scrollBottom()
 }
 
 function newConversation() {
@@ -109,6 +146,15 @@ onBeforeUnmount(() => controller?.abort())
 .assistant .bubble { background: #fff; color: #323233; border-top-left-radius: 2px; }
 .text { white-space: pre-wrap; word-break: break-word; }
 .error-text { color: #ee0a24; font-size: 13px; margin-top: 4px; }
+.confirm-card { background: #fff; border: 1px solid #ffd8cc; border-radius: 12px; padding: 12px; }
+.cc-title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.cc-meta { font-size: 14px; color: #ff6633; margin-bottom: 4px; }
+.cc-note { font-size: 12px; color: #969799; margin-bottom: 8px; }
+.cc-actions { display: flex; gap: 8px; }
+.cc-result { font-size: 13px; margin-top: 4px; }
+.cc-result.done { color: #07c160; }
+.cc-result.failed { color: #ee0a24; }
+.cc-result.cancelled { color: #969799; }
 .chat-input { display: flex; align-items: center; gap: 8px; padding: 8px; border-top: 1px solid #eee; background: #fff; }
 .chat-input :deep(.van-field) { flex: 1; background: #f7f8fa; border-radius: 18px; }
 </style>
