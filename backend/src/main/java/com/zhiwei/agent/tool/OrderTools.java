@@ -1,8 +1,10 @@
 package com.zhiwei.agent.tool;
 
-import cn.hutool.json.JSONUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhiwei.agent.dto.OrderBrief;
 import com.zhiwei.agent.dto.OrderProposal;
+import com.zhiwei.agent.dto.ProposalSink;
 import com.zhiwei.agent.dto.VoucherBrief;
 import com.zhiwei.dto.Result;
 import com.zhiwei.entity.SeckillVoucher;
@@ -45,6 +47,9 @@ public class OrderTools {
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;
+
+    @Resource
+    private ObjectMapper objectMapper;
 
     @Tool(description = "查询当前用户的秒杀订单列表，可按状态过滤：1未支付 2已支付 3已核销 4已取消 5退款中 6已退款；只能查本人订单")
     public List<OrderBrief> myOrders(ToolContext toolContext,
@@ -100,12 +105,21 @@ public class OrderTools {
         OrderProposal proposal = new OrderProposal(true, voucherId, voucher.getTitle(),
                 voucher.getPayValue() == null ? null : voucher.getPayValue() / 100.0,
                 stock, "提议已生成，等待用户确认");
-        // 只写待确认键（TTL 5min），确认接口 GETDEL 后才调真实秒杀
+        // 只写待确认键（TTL 5min），确认接口 GETDEL 后才调真实秒杀。
+        // 序列化用 Jackson：Hutool JSONUtil 不识别 record（会写出 {}）
+        String json;
+        try {
+            json = objectMapper.writeValueAsString(proposal);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("提议序列化失败", e);
+        }
         stringRedisTemplate.opsForValue().set(
                 RedisConstants.AGENT_CONFIRM_KEY + userId + ":" + voucherId,
-                JSONUtil.toJsonStr(proposal), RedisConstants.AGENT_CONFIRM_TTL, TimeUnit.MINUTES);
-        // 经 ToolContext 回传 Controller，SSE 发 confirm 事件渲染确认卡片
-        toolContext.getContext().put("orderProposal", proposal);
+                json, RedisConstants.AGENT_CONFIRM_TTL, TimeUnit.MINUTES);
+        // 经 context value 里的可变 holder 回传 Controller（Map 本身不可变/被拷贝），SSE 发 confirm 事件
+        if (toolContext.getContext().get("proposalSink") instanceof ProposalSink sink) {
+            sink.value = proposal;
+        }
         return proposal;
     }
 

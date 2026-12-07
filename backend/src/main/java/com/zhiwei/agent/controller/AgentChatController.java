@@ -1,8 +1,10 @@
 package com.zhiwei.agent.controller;
 
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.json.JSONUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhiwei.agent.dto.ChatRequest;
+import com.zhiwei.agent.dto.ProposalSink;
 import com.zhiwei.agent.service.AgentSessionService;
 import com.zhiwei.agent.service.ExplorerAgentService;
 import com.zhiwei.agent.service.ServiceAgentService;
@@ -42,6 +44,9 @@ public class AgentChatController {
     @Resource
     private AgentSessionService sessionService;
 
+    @Resource
+    private ObjectMapper objectMapper;
+
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> chat(@RequestBody ChatRequest request, HttpServletResponse response) {
         // 生产若经 nginx 伺服需关闭缓冲；dev 期 Vite proxy 直通
@@ -52,9 +57,11 @@ public class AgentChatController {
             return Flux.just(event("error", "消息不能为空"));
         }
         String conversationId = sessionService.resolveConversationId(userId, request.getConversationId());
-        // 可变 context：OrderTools.proposeSeckill 回传提议，流结束后发 confirm 事件
+        // context：userId + 可变 holder（ToolContext Map 不可变/被拷贝，value 引用共享）回传提议
+        ProposalSink sink = new ProposalSink();
         Map<String, Object> toolContext = new ConcurrentHashMap<>();
         toolContext.put("userId", userId);
+        toolContext.put("proposalSink", sink);
         Flux<String> content = "service".equalsIgnoreCase(request.getMode())
                 ? serviceAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext)
                 : explorerAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext);
@@ -62,9 +69,14 @@ public class AgentChatController {
                 .filter(chunk -> !chunk.isEmpty())
                 .map(chunk -> event("message", chunk))
                 .concatWith(Flux.defer(() -> {
-                    Object proposal = toolContext.get("orderProposal");
-                    Flux<ServerSentEvent<String>> confirm = proposal == null ? Flux.empty()
-                            : Flux.just(event("confirm", JSONUtil.toJsonStr(proposal)));
+                    Flux<ServerSentEvent<String>> confirm = Flux.empty();
+                    if (sink.value != null) {
+                        try {
+                            confirm = Flux.just(event("confirm", objectMapper.writeValueAsString(sink.value)));
+                        } catch (JsonProcessingException e) {
+                            log.error("提议序列化失败", e);
+                        }
+                    }
                     return confirm.concatWith(Mono.just(event("done", conversationId)));
                 }))
                 .onErrorResume(e -> {
