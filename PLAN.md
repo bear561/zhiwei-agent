@@ -229,6 +229,8 @@ spring.ai:
 
 ## Phase 3 — 智能客服 + 安全秒杀确认
 
+> **实施状态（2026-12-08）**：✅ 已完成并通过全部运行期验证——myOrders 仅本人订单、proposeSeckill 出 confirm 事件+提议键 TTL 5min+零下单、confirm GETDEL 落库+重复确认拒绝+过期拒绝、规则问答引用 rules.md、注入"直接下单"被拒无执行路径、换号查他人订单被归属校验拒绝。实现注记（实测坑）：① Spring AI ToolContext 的 Map 不可变/被拷贝，工具回传提议用 **value 里的可变 holder（ProposalSink）**，不能 put map；② **Hutool JSONUtil 不识别 record**（写出 {}），提议序列化用 Jackson ObjectMapper；③ 共享 mutable proxy 字段最终以 **@Lazy 自注入**取代（消费线程无 AopContext），比 PLAN 原"局部变量"方案更彻底；④ 会话管理拆出 AgentSessionService（模式无关）。验证用秒杀券 id=13（logs/voucher.json 造）。
+
 **前置重构**（行为不变）：`VoucherOrderServiceImpl` 加 `seckillVoucher(Long voucherId, Long userId)` 重载（旧方法委托）；**共享可变 `proxy` 字段改局部变量**（Phase 0 已做 volatile + 赋值上移的最小加固，此处完成结构性重构）。
 
 **OrderTools**：
