@@ -6,8 +6,10 @@
       </template>
     </van-nav-bar>
     <van-tabs v-model:active="mode" shrink color="#ff6633" title-active-color="#ff6633">
-      <van-tab title="探店助手" name="explorer" />
-      <van-tab title="智能客服" name="service" />
+      <van-tab title="智能路由" name="auto" />
+      <van-tab title="探店" name="explorer" />
+      <van-tab title="客服" name="service" />
+      <van-tab title="订单" name="order" />
     </van-tabs>
 
     <div ref="bodyRef" class="chat-body">
@@ -19,7 +21,11 @@
         </div>
       </div>
       <template v-for="(m, i) in messages" :key="i">
-        <div v-if="m.role === 'confirm'" class="confirm-card">
+        <div v-if="m.role === 'route'" class="route-badge">
+          <van-tag type="primary" plain>已转接 · {{ agentLabel(m.agent) }}</van-tag>
+          <span class="route-reason">{{ m.reason }}</span>
+        </div>
+        <div v-else-if="m.role === 'confirm'" class="confirm-card">
           <p class="cc-title">🎫 {{ m.proposal.voucherName }}</p>
           <p class="cc-meta">售价 {{ m.proposal.price }} 元 · 库存 {{ m.proposal.stock }}</p>
           <p class="cc-note">提议 5 分钟内有效，点击确认后才真实下单</p>
@@ -56,8 +62,11 @@ const samples = ['附近有什么好吃的川菜？', '我的订单状态', '帮
 const draft = ref('')
 const messages = ref([])
 const streaming = ref(false)
-const mode = ref('explorer')
+const mode = ref('auto')
 const bodyRef = ref(null)
+
+const AGENT_LABELS = { EXPLORER: '探店专家', SERVICE: '客服专家', ORDER: '订单专家' }
+const agentLabel = a => AGENT_LABELS[a] || a
 
 // 客户端会话 id：服务端拼 userId 前缀作为记忆键；新对话即更换 id（跨模式共享记忆）
 let clientId = sessionStorage.getItem('chatClientId') || newClientId()
@@ -92,6 +101,11 @@ async function send(text) {
     mode: mode.value,
     signal: controller.signal,
     onChunk: t => { reply.content += t; reply.pending = false; scrollBottom() },
+    onRoute: data => {
+      const r = JSON.parse(data)
+      messages.value.push({ role: 'route', agent: r.agent, reason: r.reason || '' })
+      scrollBottom()
+    },
     onConfirm: data => {
       messages.value.push(reactive({ role: 'confirm', proposal: JSON.parse(data), state: 'pending', result: '' }))
       scrollBottom()
@@ -146,6 +160,8 @@ onBeforeUnmount(() => controller?.abort())
 .assistant .bubble { background: #fff; color: #323233; border-top-left-radius: 2px; }
 .text { white-space: pre-wrap; word-break: break-word; }
 .error-text { color: #ee0a24; font-size: 13px; margin-top: 4px; }
+.route-badge { display: flex; align-items: center; gap: 6px; justify-content: center; }
+.route-reason { color: #969799; font-size: 12px; }
 .confirm-card { background: #fff; border: 1px solid #ffd8cc; border-radius: 12px; padding: 12px; }
 .cc-title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
 .cc-meta { font-size: 14px; color: #ff6633; margin-bottom: 4px; }

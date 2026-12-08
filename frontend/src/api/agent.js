@@ -8,7 +8,7 @@ export const confirmOrder = voucherId => http.post('/agent/order/confirm', { vou
 
 // SSE 必须用 fetch + ReadableStream：axios 实例不支持流式响应，EventSource 带不了 authorization 头。
 // 事件契约：message 逐 chunk（data 可能多行，按 SSE 语义用 \n 重组）、done 带完整 conversationId、error 带原因。
-export async function streamChat({ message, conversationId, mode, onChunk, onConfirm, onDone, onError, signal }) {
+export async function streamChat({ message, conversationId, mode, onChunk, onRoute, onConfirm, onDone, onError, signal }) {
   let resp
   try {
     resp = await fetch('/api/agent/chat', {
@@ -54,6 +54,7 @@ export async function streamChat({ message, conversationId, mode, onChunk, onCon
         }
         const data = dataLines.join('\n')
         if (event === 'message') onChunk?.(data)
+        else if (event === 'route') onRoute?.(data)
         else if (event === 'confirm') onConfirm?.(data)
         else if (event === 'done') onDone?.(data)
         else if (event === 'error') onError?.(new Error(data || '服务异常'))
