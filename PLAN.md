@@ -249,6 +249,8 @@ spring.ai:
 
 ## Phase 4 — 多 Agent 路由协作
 
+> **实施状态（2026-12-08）**：✅ 已完成并通过全部运行期验证——三类典型问题路由正确（EXPLORER/SERVICE/ORDER）、跨 Agent 指代衔接（"就刚才那家帮我抢券"→ORDER 从共享记忆解析店名→反查 ID→出确认卡片）、路由日志 agent:route:log 可查、手动 mode 直连无 route 事件。实测修复：① 中转站会**截断 JSON 输出**（缺闭括号致 BeanOutputConverter JsonEOFException），Router 改取原始文本宽容解析（去围栏→补引号/括号→正则提取 agent→兜底 EXPLORER）；② ORDER 专家工具集加 **ShopTools**（跨 Agent 指代时历史记忆只有店名没有 ID，需按名反查）。至此 Phase 1–4 主线全部完成。
+
 - `RouterAgentService`：轻量 ChatClient（无工具无记忆），system prompt 描述三个专家 + few-shot，`.call().entity(RouteDecision.class)` 结构化输出（BeanOutputConverter）；解析失败兜底 EXPLORER。
 - `AgentDispatcher`：按 `RouteDecision{agent: EXPLORER|SERVICE|ORDER, reason}` 分发到三个专家 ChatClient（各自 system prompt/tools，**共享同一 conversationId 记忆**，跨 Agent 上下文"就刚才那家，帮我抢券"可衔接）；秒杀提议流从 P3 抽成 OrderAgentService。
 - `mode=auto` 成为默认；SSE 首事件 `route {agent,reason}` → 前端"已转接"徽标；路由决策 LPUSH+LTRIM 记入 `agent:route:log`（可观测性演示）。保留手动 mode 直连便于测试。
