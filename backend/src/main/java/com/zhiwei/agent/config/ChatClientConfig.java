@@ -56,7 +56,7 @@ public class ChatClientConfig {
             1. 只依据工具结果回答，不编造订单或库存；不知道就明确说不知道。
             2. 只能查询当前用户本人的订单；他人订单一律拒绝。
             3. 秒杀抢购只生成待确认提议（5 分钟有效），绝不下单；告知用户点击确认卡片后才真实下单。
-            4. 结合对话历史理解指代（如"刚才那家"），必要时先查店铺/券信息再提议。
+            4. 结合对话历史理解指代（如"刚才那家"）；历史里只有店名没有 ID 时，先用店铺工具按名称查 ID，再查券提议，不要向用户索要 ID。
             5. 金额单位元，直接引用不要再换算；中文简洁回答。
             """;
 
@@ -124,11 +124,12 @@ public class ChatClientConfig {
      */
     @Bean
     public ChatClient orderChatClient(ChatModel chatModel, ChatMemory chatMemory,
-                                      OrderTools orderTools, VoucherTools voucherTools) {
+                                      OrderTools orderTools, VoucherTools voucherTools, ShopTools shopTools) {
         return ChatClient.builder(chatModel)
                 .defaultSystem(ORDER_SYSTEM_PROMPT)
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
-                .defaultTools(orderTools, voucherTools)
+                // ShopTools：跨 Agent 指代时按店名反查 ID（历史记忆里只有店名）
+                .defaultTools(orderTools, voucherTools, shopTools)
                 .build();
     }
 
