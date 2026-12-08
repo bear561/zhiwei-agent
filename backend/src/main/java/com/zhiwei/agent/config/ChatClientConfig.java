@@ -50,6 +50,33 @@ public class ChatClientConfig {
             5. 金额单位元、评分 5 分制、距离米，直接引用不要再换算。
             """;
 
+    private static final String ORDER_SYSTEM_PROMPT = """
+            你是"知味订单专家"，专职处理订单查询与秒杀抢购提议。
+            规则：
+            1. 只依据工具结果回答，不编造订单或库存；不知道就明确说不知道。
+            2. 只能查询当前用户本人的订单；他人订单一律拒绝。
+            3. 秒杀抢购只生成待确认提议（5 分钟有效），绝不下单；告知用户点击确认卡片后才真实下单。
+            4. 结合对话历史理解指代（如"刚才那家"），必要时先查店铺/券信息再提议。
+            5. 金额单位元，直接引用不要再换算；中文简洁回答。
+            """;
+
+    private static final String ROUTER_SYSTEM_PROMPT = """
+            你是知味平台的路由分发器。根据用户消息选择最合适的专家，只输出 JSON。
+            专家：
+            - EXPLORER 探店专家：找店、附近推荐、店铺详情、探店笔记浏览、优惠券信息查询
+            - SERVICE 客服专家：业务规则解读（订单状态/秒杀限购/确认门/签到规则）、签到、一般客服咨询
+            - ORDER 订单专家：查我的订单、订单详情、秒杀抢券、生成秒杀提议
+            示例：
+            "附近有什么好吃的川菜" → {"agent":"EXPLORER","reason":"附近找店"}
+            "推荐适合拍照的店" → {"agent":"EXPLORER","reason":"店铺推荐"}
+            "订单状态3是什么意思" → {"agent":"SERVICE","reason":"规则解读"}
+            "帮我签到" → {"agent":"SERVICE","reason":"签到"}
+            "我的订单状态" → {"agent":"ORDER","reason":"订单查询"}
+            "帮我抢一张秒杀券" → {"agent":"ORDER","reason":"秒杀提议"}
+            "就刚才那家，帮我抢券" → {"agent":"ORDER","reason":"跨轮指代秒杀"}
+            agent 仅限 EXPLORER/SERVICE/ORDER；reason 用中文短语。
+            """;
+
     @Bean
     public ChatMemory chatMemory(RedisChatMemoryRepository repository, AgentProperties properties) {
         return MessageWindowChatMemory.builder()
@@ -89,6 +116,29 @@ public class ChatClientConfig {
                                         .filterExpression("docType == 'rule'").build())
                                 .build())
                 .defaultTools(orderTools, voucherTools, signTools)
+                .build();
+    }
+
+    /**
+     * 订单专家（Phase 4）：订单/秒杀专职，共享记忆；秒杀提议流在此专家闭环
+     */
+    @Bean
+    public ChatClient orderChatClient(ChatModel chatModel, ChatMemory chatMemory,
+                                      OrderTools orderTools, VoucherTools voucherTools) {
+        return ChatClient.builder(chatModel)
+                .defaultSystem(ORDER_SYSTEM_PROMPT)
+                .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                .defaultTools(orderTools, voucherTools)
+                .build();
+    }
+
+    /**
+     * 路由分发器（Phase 4）：轻量，无工具无记忆，结构化输出 RouteDecision
+     */
+    @Bean
+    public ChatClient routerChatClient(ChatModel chatModel) {
+        return ChatClient.builder(chatModel)
+                .defaultSystem(ROUTER_SYSTEM_PROMPT)
                 .build();
     }
 }

@@ -5,8 +5,12 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhiwei.agent.dto.ChatRequest;
 import com.zhiwei.agent.dto.ProposalSink;
+import com.zhiwei.agent.dto.RouteDecision;
+import com.zhiwei.agent.service.AgentDispatcher;
 import com.zhiwei.agent.service.AgentSessionService;
 import com.zhiwei.agent.service.ExplorerAgentService;
+import com.zhiwei.agent.service.OrderAgentService;
+import com.zhiwei.agent.service.RouterAgentService;
 import com.zhiwei.agent.service.ServiceAgentService;
 import com.zhiwei.dto.Result;
 import com.zhiwei.utils.UserHolder;
@@ -19,13 +23,16 @@ import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Agent 对话接口（Phase 1 起，Phase 3 加 mode 与 confirm 事件）。
+ * Agent 对话接口（Phase 1 起；Phase 3 mode/confirm；Phase 4 auto 路由默认）。
  * /agent/** 不在 MvcConfig 白名单，天然要求登录。
- * SSE 事件：message 逐 chunk、confirm 带 OrderProposal（确认卡片）、done 带完整 conversationId、error 带原因。
+ * SSE 事件：route（auto 首事件，{agent,reason}）、message 逐 chunk、
+ * confirm 带 OrderProposal（确认卡片）、done 带完整 conversationId、error 带原因。
+ * 手动 mode（explorer/service/order）直连专家，便于测试。
  *
  * @author xiongjie
  * @since 2026-11-30
@@ -40,6 +47,15 @@ public class AgentChatController {
 
     @Resource
     private ServiceAgentService serviceAgentService;
+
+    @Resource
+    private OrderAgentService orderAgentService;
+
+    @Resource
+    private RouterAgentService routerAgentService;
+
+    @Resource
+    private AgentDispatcher agentDispatcher;
 
     @Resource
     private AgentSessionService sessionService;
@@ -62,12 +78,26 @@ public class AgentChatController {
         Map<String, Object> toolContext = new ConcurrentHashMap<>();
         toolContext.put("userId", userId);
         toolContext.put("proposalSink", sink);
-        Flux<String> content = "service".equalsIgnoreCase(request.getMode())
-                ? serviceAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext)
-                : explorerAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext);
-        return content
-                .filter(chunk -> !chunk.isEmpty())
-                .map(chunk -> event("message", chunk))
+
+        String mode = StrUtil.isBlank(request.getMode()) ? "auto" : request.getMode().toLowerCase();
+        Flux<ServerSentEvent<String>> head = Flux.empty();
+        Flux<String> content;
+        if ("auto".equals(mode)) {
+            // Phase 4：路由决策 → 分发；route 首事件供前端"已转接"徽标
+            RouteDecision decision = routerAgentService.route(request.getMessage());
+            head = Flux.just(event("route", routeJson(decision)));
+            content = agentDispatcher.dispatch(decision, conversationId, userId, request.getMessage(), toolContext);
+        } else {
+            content = switch (mode) {
+                case "service" -> serviceAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext);
+                case "order" -> orderAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext);
+                default -> explorerAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext);
+            };
+        }
+        return head
+                .concatWith(content
+                        .filter(chunk -> !chunk.isEmpty())
+                        .map(chunk -> event("message", chunk)))
                 .concatWith(Flux.defer(() -> {
                     Flux<ServerSentEvent<String>> confirm = Flux.empty();
                     if (sink.value != null) {
@@ -97,6 +127,17 @@ public class AgentChatController {
         Long userId = UserHolder.getUser().getId();
         boolean deleted = sessionService.deleteConversation(userId, id);
         return deleted ? Result.ok() : Result.fail("会话不存在或无权访问");
+    }
+
+    private String routeJson(RouteDecision decision) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("agent", decision.agent().name());
+        payload.put("reason", decision.reason());
+        try {
+            return objectMapper.writeValueAsString(payload);
+        } catch (JsonProcessingException e) {
+            return "{\"agent\":\"" + decision.agent().name() + "\"}";
+        }
     }
 
     private ServerSentEvent<String> event(String name, String data) {

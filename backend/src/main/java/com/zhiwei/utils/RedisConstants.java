@@ -25,4 +25,7 @@ public class RedisConstants {
     // Agent 秒杀待确认提议键（Phase 3 确认门）：agent:confirm:<userId>:<voucherId>
     public static final String AGENT_CONFIRM_KEY = "agent:confirm:";
     public static final Long AGENT_CONFIRM_TTL = 5L;
+
+    // Agent 路由决策日志（Phase 4，LIST，LPUSH+LTRIM 保留 200 条）
+    public static final String AGENT_ROUTE_LOG_KEY = "agent:route:log";
 }
