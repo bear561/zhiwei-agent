@@ -12,7 +12,7 @@
 | 层 | 选型 |
 |---|---|
 | 后端 | Spring Boot 3.5.16 · Java 21 · Spring AI 1.1.8 · MyBatis-Plus 3.5.12 · Redisson 3.52.0 · springdoc 2.8.17 |
-| 前端 | Vue 3.5 · Vite 7 · Vant 4 · Pinia 3 · vue-router 4（fetch + ReadableStream 读 SSE） |
+| 前端 | C 端：Vue 3.5 · Vite 7 · Vant 4 · Pinia 3（fetch + ReadableStream 读 SSE）；管理端：Vue 3 + Element Plus 桌面 SPA |
 | 中间件 | MySQL 8（Docker@3307）· redis-stack（Docker@6380，业务 + RediSearch 向量检索共用）· RedisInsight@8001 |
 | 模型 | 聊天：OpenAI 兼容接口（DeepSeek 系，base-url 可换）· Embedding：阿里 DashScope `text-embedding-v4` |
 
@@ -95,8 +95,9 @@ docker compose up -d
 mvn -f backend/pom.xml clean package -DskipTests
 java -jar backend/target/zhiwei-agent-0.0.1-SNAPSHOT.jar   # 8081
 
-# 3. 前端
+# 3. 前端（C 端移动 H5 + 商家管理端桌面 SPA）
 cd frontend; npm install; npm run dev    # 5173，/api 代理 8081
+cd ../admin; npm install; npm run dev    # 5174，商家登录 13900000001 / zhiwei123
 
 # 4. 灌库（登录后）：POST /agent/rag/ingest
 # 5. 浏览器 http://localhost:5173 登录玩起
@@ -105,7 +106,8 @@ cd frontend; npm install; npm run dev    # 5173，/api 代理 8081
 | 端口 | 服务 |
 |---|---|
 | 8081 | 后端 API（Swagger：`/swagger-ui.html`） |
-| 5173 | 前端 dev server |
+| 5173 | C 端移动 H5 dev server |
+| 5174 | 商家管理端 dev server |
 | 3307 / 6380 / 8001 | MySQL / Redis / RedisInsight |
 
 登录为短信验证码模式（演示不真发短信）：验证码在 Redis `login:code:<手机号>`，`docker exec zhiwei-redis redis-cli GET login:code:<手机号>` 可取；任意合法手机号自动注册。
@@ -129,6 +131,7 @@ ZhiWei/
 │       ├── controller|service|mapper|entity|dto|utils|config   # 业务底座
 │       └── resources/        # application.yaml · seckill.lua · rag/rules.md · db/hmdp.sql
 ├── frontend/                 # Vue3 + Vite + Vant4 移动 H5 SPA
+├── admin/                    # Vue3 + Element Plus 商家管理端桌面 SPA
 ├── docker-compose.yml        # MySQL8 + redis-stack
 ├── PLAN.md                   # 权威路线图与决策记录（Phase 0–5 + 实测坑）
 └── CLAUDE.md                 # AI 协作指引
@@ -141,7 +144,7 @@ ZhiWei/
 - [x] Phase 2 RAG 点评知识库（RedisVectorStore + DashScope）
 - [x] Phase 3 智能客服 + 安全秒杀确认门
 - [x] Phase 4 多 Agent 路由协作
-- [ ] Phase 5 商家管理端（可选：独立桌面 SPA + 角色鉴权）
+- [x] Phase 5 商家管理端（独立桌面 SPA + 商家鉴权 + 写入端点收紧）
 - [ ] 加分项：Actuator + Micrometer 观测、`/agent/**` 限流（Redisson RRateLimiter）、AgentEval 黄金用例
 
 > 注：Spring Boot 3.5 OSS 支持已 EOL，展示项目可接受；未来路径 Boot 4 + Spring AI 2.x。

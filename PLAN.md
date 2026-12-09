@@ -259,6 +259,8 @@ spring.ai:
 
 ## Phase 5 — 商家管理端（可选，已确认列入路线图，C 端 + AI 四阶段完成后做）
 
+> **实施状态（2026-12-10）**：✅ 已完成并验证——独立桌面 SPA `admin/`（Vue3 + Element Plus，5174）；商家表 tb_merchant（种子 13900000001/zhiwei123 绑定 shop 1，迁移脚本 db/phase5-admin.sql，hmdp.sql 已同步供新环境）；独立登录态 login:merchant:<token>（密码 salt@md5）+ AdminAuthInterceptor；写入端点 POST/PUT /shop、POST /voucher、POST /voucher/seckill 移出 C 端白名单改商家鉴权（C 端只读 /shop/*、/shop/of/**、/voucher/list/** 不受影响，回归通过）；管理端本店店铺维护/券发放（shopId 强制）/订单列表/按日统计（Redis hash 埋点在 createVoucherOrder）。实测坑：管道灌迁移 SQL 须 `mysql --default-character-set=utf8mb4` 否则中文乱码；admin vite 配置别漏 `@` 别名。
+
 - **形态**：独立桌面 SPA（Vue3 + Element Plus，与 C 端 Vant 移动栈分离），商户/平台运营视角。
 - **鉴权**：商家角色体系（tb_user 加 role 字段或独立商家表 + 商家登录）；`POST/PUT /shop`、`POST /voucher/seckill` 等写入端点**移出 MvcConfig 白名单**，改角色拦截器校验；C 端读接口不受影响。
 - **功能**：商户 CRUD（含图片上传）、秒杀券发放（替代 curl 造券）、本店订单列表/统计、（可选）笔记审核。

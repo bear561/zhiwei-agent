@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-知味 Agent（zhiwei-agent）：黑马点评 Redis 学习项目的 AI Agent 化改造，求职简历展示项目。monorepo 结构：`backend/`（Spring Boot 3.5 / Java 21 / `com.zhiwei`）与 `frontend/`（Vue3 + Vite + Vant4 移动 H5 SPA）平级；compose / PLAN / .env 在根目录。
+知味 Agent（zhiwei-agent）：黑马点评 Redis 学习项目的 AI Agent 化改造，求职简历展示项目。monorepo 结构：`backend/`（Spring Boot 3.5 / Java 21 / `com.zhiwei`）、`frontend/`（Vue3 + Vite + Vant4 移动 H5 SPA）、`admin/`（Vue3 + Element Plus 商家管理端桌面 SPA）平级；compose / PLAN / .env 在根目录。
 
-**根目录 `PLAN.md` 是权威路线图与决策记录**（Phase 0 底座已完成；Phase 1 探店助手 Tool Calling + SSE → Phase 2 RAG 向量库 → Phase 3 智能客服 + 秒杀确认门 → Phase 4 多 Agent 路由；Phase 5 商家管理端可选）。做相应改动前先读 PLAN.md 对应 Phase，其中的变更记录取代旧决策。当前只有 C 端，无管理端；`POST/PUT /shop`、`POST /voucher/seckill` 等写入端点在鉴权白名单里（课程演示用，Phase 5 才收紧）。
+**根目录 `PLAN.md` 是权威路线图与决策记录**（Phase 0–5 全部完成：底座 → 探店助手 → RAG → 客服+确认门 → 多 Agent 路由 → 商家管理端）。做相应改动前先读 PLAN.md 对应 Phase，其中的变更记录取代旧决策。写入端点 `POST/PUT /shop`、`POST /voucher`、`POST /voucher/seckill` 已移出 C 端白名单，由 AdminAuthInterceptor 做商家鉴权（Phase 5）。
 
 ## 常用命令
 
@@ -39,7 +39,7 @@ npm run dev      # 5173；/api 代理到 127.0.0.1:8081 并 rewrite 去前缀（
 npm run build
 ```
 
-前端无 lint / 测试框架配置。
+前端无 lint / 测试框架配置。管理端同构：`cd admin; npm install; npm run dev`（5174）/ `npm run build`。
 
 ## 架构
 
@@ -60,6 +60,10 @@ npm run build
 **上传**：`UploadController` 落盘目录外置 yaml `zhiwei.upload.image-dir`（指向 `frontend/public/imgs/` 根，`createNewFileName` 自带 `/blogs/{d1}/{d2}/` 前缀）。删除图片 `/upload/blog/delete?name=` 传**接口原始返回 data**（不带 `/imgs` 前缀）。
 
 resources：`seckill.lua` / `unlock.lua`、`mapper/VoucherMapper.xml`（namespace 已随包名改 `com.zhiwei`）、`db/hmdp.sql`。
+
+### 管理端（Phase 5）
+
+商家表 `tb_merchant`（phone/password salt@md5/shop_id），种子 `13900000001 / zhiwei123` 绑定 shop 1；迁移脚本 `db/phase5-admin.sql`（存量库执行须 `mysql --default-character-set=utf8mb4`，否则中文乱码）。登录态独立命名空间 `login:merchant:<token>`（Hash，TTL 720min），`AdminAuthInterceptor`（order 2）拦 `/admin/**`（除 login）+ 移出的写入端点，上下文 `MerchantHolder`。管理端接口强制归属：店铺/券/订单只认绑定 shopId。按日订单统计 hash `admin:stats:orders:<shopId>` 在 `createVoucherOrder` 落库后埋点。`admin/` dev port 5174，token 存 sessionStorage `adminToken`。
 
 ### 前端 `frontend/src/`
 
