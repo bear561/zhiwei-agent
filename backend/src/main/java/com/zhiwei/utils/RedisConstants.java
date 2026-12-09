@@ -28,4 +28,11 @@ public class RedisConstants {
 
     // Agent 路由决策日志（Phase 4，LIST，LPUSH+LTRIM 保留 200 条）
     public static final String AGENT_ROUTE_LOG_KEY = "agent:route:log";
+
+    // 商家登录态（Phase 5 管理端）：login:merchant:<token> Hash
+    public static final String LOGIN_MERCHANT_KEY = "login:merchant:";
+    public static final Long LOGIN_MERCHANT_TTL = 720L;
+
+    // 店铺按日订单统计（Phase 5，Hash field=yyyyMMdd）
+    public static final String ADMIN_ORDER_STATS_KEY = "admin:stats:orders:";
 }

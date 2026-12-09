@@ -1,5 +1,6 @@
 package com.zhiwei.config;
 
+import com.zhiwei.utils.AdminAuthInterceptor;
 import com.zhiwei.utils.LoginIntercepor;
 import com.zhiwei.utils.RefreshTokenIntercepor;
 import org.springframework.context.annotation.Configuration;
@@ -26,14 +27,22 @@ public class MvcConfig implements WebMvcConfigurer {
                         // 游客可浏览笔记详情与点赞榜（单段 /blog/{id}；不影响 POST /blog、/blog/like/{id}、/blog/of/**）
                         "/blog/*",
                         "/blog/likes/*",
-                        "/shop/**",
+                        // Phase 5：C 端只读放行；写入端点（/shop、/voucher、/voucher/seckill）移交给 AdminAuthInterceptor
+                        "/shop/*",
+                        "/shop/of/**",
                         "/shop-type/**",
                         "/upload/**",
-                        "/voucher/**",
+                        "/voucher/list/**",
                         "/v3/api-docs/**",
-                        "/swagger-ui/**"
+                        "/swagger-ui/**",
+                        "/admin/**"
                 ).order(1);
         //token刷新拦截器
         registry.addInterceptor(new RefreshTokenIntercepor(stringRedisTemplate)).addPathPatterns("/**").order(0);
+        //管理端鉴权（Phase 5）：/admin/** 除 login + 移出的写入端点
+        registry.addInterceptor(new AdminAuthInterceptor(stringRedisTemplate))
+                .addPathPatterns("/admin/**", "/shop", "/voucher", "/voucher/seckill")
+                .excludePathPatterns("/admin/login")
+                .order(2);
     }
 }

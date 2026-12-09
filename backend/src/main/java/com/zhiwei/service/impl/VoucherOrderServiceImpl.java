@@ -2,11 +2,13 @@ package com.zhiwei.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
 import com.zhiwei.dto.Result;
+import com.zhiwei.entity.Voucher;
 import com.zhiwei.entity.VoucherOrder;
 import com.zhiwei.mapper.VoucherOrderMapper;
 import com.zhiwei.service.ISeckillVoucherService;
 import com.zhiwei.service.IVoucherOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.zhiwei.utils.RedisConstants;
 import com.zhiwei.utils.RedisIdWorker;
 import com.zhiwei.utils.UserHolder;
 import jakarta.annotation.PostConstruct;
@@ -24,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +46,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     @Resource
     private ISeckillVoucherService iSeckillVoucherService;
+
+    @Resource
+    private com.zhiwei.service.IVoucherService voucherService;
 
     @Resource
     private RedisIdWorker redisIdWorker;
@@ -344,5 +350,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         //存进数据库
         this.save(voucherOrder);
 
+        // Phase 5：店铺按日订单统计埋点（Redis hash，管理端 /admin/stats 读取）
+        Voucher voucher = voucherService.getById(voucherOrder.getVoucherId());
+        if (voucher != null && voucher.getShopId() != null) {
+            String day = LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"));
+            stringRedisTemplate.opsForHash().increment(
+                    RedisConstants.ADMIN_ORDER_STATS_KEY + voucher.getShopId(), day, 1);
+        }
     }
 }
