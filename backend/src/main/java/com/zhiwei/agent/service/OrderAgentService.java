@@ -23,11 +23,11 @@ public class OrderAgentService {
 
     public Flux<String> streamChat(String conversationId, Long userId, String message,
                                    Map<String, Object> toolContext) {
-        return orderChatClient.prompt()
+        return ChatStreamSupport.toContent(orderChatClient.prompt()
                 .user(message)
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
                 .toolContext(toolContext)
                 .stream()
-                .content();
+                .chatResponse(), toolContext);
     }
 }

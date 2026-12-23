@@ -26,7 +26,7 @@ import org.springframework.context.annotation.Configuration;
  * @since 2026-11-30
  */
 @Configuration
-@EnableConfigurationProperties(AgentProperties.class)
+@EnableConfigurationProperties({AgentProperties.class, AgentGuardProperties.class})
 public class ChatClientConfig {
 
     private static final String EXPLORER_SYSTEM_PROMPT = """
@@ -38,6 +38,7 @@ public class ChatClientConfig {
             4. 用中文回答，简洁友好，适合手机阅读；推荐店铺时给出名称、人均价格、评分，附近搜索附距离。
             5. 你只提供信息查询和签到，不执行任何下单、支付或退款操作。
             6. 推荐店铺时引用知识库（探店笔记/店铺文档）并注明店名；知识库与工具实时数据（库存/价格）冲突时以工具为准。
+            7. 回复用简洁 Markdown（短段落、小标题、短列表），不要把整段回复包在代码块里；命中的店铺会以卡片展示，正文简要总结推荐理由与亮点，不要逐字段罗列所有数据。
             """;
 
     private static final String SERVICE_SYSTEM_PROMPT = """
@@ -48,6 +49,7 @@ public class ChatClientConfig {
             3. 秒杀抢购只生成待确认提议，绝不下单；告知用户在确认卡片点击确认后才真实下单，提议 5 分钟有效。
             4. 规则类问答引用知识库（订单状态字典/秒杀限购/确认门/签到规则），用中文简洁回答。
             5. 金额单位元、评分 5 分制、距离米，直接引用不要再换算。
+            6. 回复用简洁 Markdown（短段落、短列表），不要把整段回复包在代码块里；命中的订单会以卡片展示，正文给出结论和建议，不要逐字段罗列所有数据。
             """;
 
     private static final String ORDER_SYSTEM_PROMPT = """
@@ -58,6 +60,7 @@ public class ChatClientConfig {
             3. 秒杀抢购只生成待确认提议（5 分钟有效），绝不下单；告知用户点击确认卡片后才真实下单。
             4. 结合对话历史理解指代（如"刚才那家"）；历史里只有店名没有 ID 时，先用店铺工具按名称查 ID，再查券提议，不要向用户索要 ID。
             5. 金额单位元，直接引用不要再换算；中文简洁回答。
+            6. 回复用简洁 Markdown（短段落、短列表），不要把整段回复包在代码块里；命中的订单会以卡片展示，正文给出结论和建议，不要逐字段罗列所有数据。
             """;
 
     private static final String ROUTER_SYSTEM_PROMPT = """

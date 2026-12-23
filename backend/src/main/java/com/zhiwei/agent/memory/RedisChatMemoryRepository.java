@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 基于 Redis LIST 的聊天记忆仓储（Spring AI 1.1 无内置 Redis 实现）。
@@ -117,6 +118,63 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
     }
 
     /**
+     * 会话原始记忆条目（含扩展字段 route/ui），供历史消息接口回放结构化卡片
+     */
+    public List<MemoryEntry> findEntriesByConversationId(String conversationId) {
+        List<String> entries = stringRedisTemplate.opsForList().range(KEY_PREFIX + conversationId, 0, -1);
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        List<MemoryEntry> result = new ArrayList<>(entries.size());
+        for (String json : entries) {
+            MemoryEntry entry = JSONUtil.toBean(json, MemoryEntry.class);
+            if (entry != null) {
+                result.add(entry);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 给本轮最后一条 ASSISTANT 记忆补挂结构化展示数据（route/ui 原始 JSON 字符串）。
+     * 只用于前端还原卡片，不参与模型上下文（toMessage 忽略这两个字段）。
+     */
+    public void annotateLastAssistant(String conversationId, String routeJson, String uiJson) {
+        if (routeJson == null && uiJson == null) {
+            return;
+        }
+        String key = KEY_PREFIX + conversationId;
+        List<String> entries = stringRedisTemplate.opsForList().range(key, 0, -1);
+        if (entries == null || entries.isEmpty()) {
+            return;
+        }
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            MemoryEntry entry = JSONUtil.toBean(entries.get(i), MemoryEntry.class);
+            if (entry != null && "ASSISTANT".equals(entry.getMessageType())) {
+                entry.setRoute(routeJson);
+                entry.setUi(uiJson);
+                stringRedisTemplate.opsForList().set(key, i, JSONUtil.toJsonStr(entry));
+                return;
+            }
+        }
+    }
+
+    /**
+     * 会话记忆键的剩余 TTL（秒）；键不存在 -2、无过期 -1 原样返回
+     */
+    public long getExpireSeconds(String conversationId) {
+        Long ttl = stringRedisTemplate.getExpire(KEY_PREFIX + conversationId, TimeUnit.SECONDS);
+        return ttl == null ? -2L : ttl;
+    }
+
+    /**
+     * 记忆键统一 TTL（秒），用于由剩余 TTL 反推最后活跃时间
+     */
+    public long getTtlSeconds() {
+        return ttlSeconds;
+    }
+
+    /**
      * LIST 元素序列化结构
      */
     @Data
@@ -125,5 +183,13 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
     public static class MemoryEntry {
         private String messageType;
         private String text;
+        /** 本轮路由决策 JSON（仅助手消息，展示用，不进模型上下文） */
+        private String route;
+        /** 本轮结构化卡片 JSON（{shops,orders}，仅助手消息，展示用，不进模型上下文） */
+        private String ui;
+
+        public MemoryEntry(String messageType, String text) {
+            this(messageType, text, null, null);
+        }
     }
 }

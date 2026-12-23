@@ -2,13 +2,15 @@ import http from './http'
 import router from '@/router'
 
 export const conversations = () => http.get('/agent/conversations')
+export const conversationMessages = id => http.get(`/agent/conversations/${encodeURIComponent(id)}/messages`)
 export const deleteConversation = id => http.delete(`/agent/conversations/${encodeURIComponent(id)}`)
 // 确认门：GETDEL 提议键后才真实下单（Phase 3）
 export const confirmOrder = voucherId => http.post('/agent/order/confirm', { voucherId })
 
 // SSE 必须用 fetch + ReadableStream：axios 实例不支持流式响应，EventSource 带不了 authorization 头。
-// 事件契约：message 逐 chunk（data 可能多行，按 SSE 语义用 \n 重组）、done 带完整 conversationId、error 带原因。
-export async function streamChat({ message, conversationId, mode, onChunk, onRoute, onConfirm, onDone, onError, signal }) {
+// 事件契约：message 逐 chunk（data 可能多行，按 SSE 语义用 \n 重组）、route 路由决策、
+// ui 结构化卡片（{shops,orders}）、confirm 秒杀提议、done 带完整 conversationId、error 带原因。
+export async function streamChat({ message, conversationId, mode, onChunk, onRoute, onUi, onConfirm, onDone, onError, signal }) {
   let resp
   try {
     resp = await fetch('/api/agent/chat', {
@@ -55,6 +57,7 @@ export async function streamChat({ message, conversationId, mode, onChunk, onRou
         const data = dataLines.join('\n')
         if (event === 'message') onChunk?.(data)
         else if (event === 'route') onRoute?.(data)
+        else if (event === 'ui') onUi?.(data)
         else if (event === 'confirm') onConfirm?.(data)
         else if (event === 'done') onDone?.(data)
         else if (event === 'error') onError?.(new Error(data || '服务异常'))
