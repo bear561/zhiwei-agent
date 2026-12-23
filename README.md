@@ -3,7 +3,7 @@
 > **基于 Spring AI + Redis 的多 Agent 本地生活平台** —— 在高并发点评业务底座上叠加 AI Agent 层的求职展示项目。
 > "知味" = 懂美食 + RAG 知识库双关。
 
-- **业务底座**：短信登录、商户缓存、GEO 附近商户、Lua + Stream 异步秒杀、Feed 流、签到 Bitmap、探店笔记与关注（黑马点评 Redis 课程项目改造）
+- **业务底座**：短信登录、商户缓存、GEO 附近商户、Lua + Stream 异步秒杀、Feed 流、签到 Bitmap、探店笔记与关注
 - **AI 四阶段**：智能探店助手（Tool Calling + SSE）→ RAG 点评知识库（RedisVectorStore）→ 智能客服 + 安全秒杀确认门 → 多 Agent 路由协作
 - **移动 H5 SPA**：Vue3 + Vite + Vant4 全量重建，流式对话 / 模式切换 / 秒杀确认卡片
 
@@ -148,7 +148,3 @@ ZhiWei/
 - [ ] 加分项：Actuator + Micrometer 观测、`/agent/**` 限流（Redisson RRateLimiter）、AgentEval 黄金用例
 
 > 注：Spring Boot 3.5 OSS 支持已 EOL，展示项目可接受；未来路径 Boot 4 + Spring AI 2.x。
-
-## 致谢
-
-业务底座改造自黑马程序员《Redis 入门到实战》点评项目（hm-dianping），仅用于学习展示。
