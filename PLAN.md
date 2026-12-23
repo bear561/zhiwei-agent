@@ -267,6 +267,27 @@ spring.ai:
 - **数据**：订单统计可复用 Redis（按日计数 hash/Bitmap），与 AI 层无耦合。
 - 工作量约一个完整 Phase；不影响简历主线（高并发底座 + 多 Agent），属锦上添花。
 
+## 体验优化 — AI 对话改造（2026-12-23，problems.md 第 3 节）
+
+> **实施状态**：✅ 已完成并实测——欢迎页场景化 + 历史会话恢复 + Markdown/结构化卡片输出。
+> 视觉系统（2026-12-23）：食帖/点菜单方向——青瓷纸面 `#edf1ea` + 松墨 `#1b2a24` + 朱砂 `#c8442a` + 竹青 `#2e6b58` + 姜黄 `#d39a2c`；标题/印章宋体栈，正文系统黑体；「知味」朱砂竖印、票根式「发现附近」面板、汉字印章场景卡（券/单/答/签，一键领券为墨色主推卡）、票根式确认卡。**同日推广到 C 端全站**：token 收敛到 `assets/styles/main.css`（`--z-*` + Vant 全局变量、`.card`/`.sec-title`/顶栏统一）；首页品牌头+品类菜牌、商户列表菜牌筛选+菜单条目、商户详情票根优惠券、食帖详情/发布刊物式排版、登录大印章、我的/TA 主页作者卡+印章图标、底栏「发」字印。管理端（`admin/`，Element Plus）同日接入同源系统：`admin/src/styles/theme.css` 覆盖 Element 变量（`body` 前缀对抗按需异步样式），墨色账房侧栏 + 汉字印导航（单/券/店）+ 纸面主区；统计卡宋体大数字与相对高度柱状图、状态色签、虚线上传格、票根式登录提示、中文 locale。
+
+- **场景化欢迎页（美团"小团"式）**：`ChatWelcome.vue` 大卡「发现附近」+ chips（川菜/火锅/咖啡/拍照好看的店）+ 2x2 场景卡（我的订单/一键领券/规则问答/每日签到），点击即发送预设问题走智能路由；移除平铺 mode tab，手动指定专家收进右侧抽屉「指定专家」（auto 默认），路由结果改为气泡上方轻量「由 xx 专家 处理」。
+- **历史会话**：会话 id 改存 localStorage；`GET /agent/conversations` 改返回 `ConversationSummary`（标题=首条用户提问截断、消息数、由记忆键剩余 TTL 反推的 lastActiveAt）；新增 `GET /agent/conversations/{id}/messages`（归属校验）；`resolveConversationId` 对已带本人 `userId:` 前缀的 id 幂等，恢复会话可继续聊。抽屉支持会话列表/恢复/删除、流式期间可停止。
+- **结构化输出**：Markdown 渲染（`markdown-it` + `DOMPurify`）；SSE 新增 `ui` 事件（`{shops,orders}`），`UiSink` 复用 `ProposalSink` 模式经 ToolContext 回传（Map 不可变，value 引用共享），`ShopTools`/`OrderTools` 命中结果写入（去重、上限 8），前端渲染店铺卡（可点进详情）/订单卡；专家 prompt 补输出格式约束（简洁 Markdown、不逐字段罗列列表）。
+- **卡片持久化（2026-12-23 修复）**：店铺卡/路由徽标原先只存在于前端内存，点店铺详情返回后丢失。现将本轮 `route`/`ui` 原始 JSON 补挂到助手记忆条目（`MemoryEntry.route/ui`，仅展示用、不进模型上下文），`AgentChatController` 流结束经 `annotateLastAssistant` 写入，`/messages` 返回解析后的 `route`/`ui`，前端恢复时还原卡片；秒杀确认卡仍为一次性（GETDEL 提议键），不持久化。
+- **验证**：`mvn clean package -DskipTests` / `npm run build` 通过；实测 auto 路由 EXPLORER → 流式文本 + `ui`(8 shops) + done；跨轮 ORDER 指代 → 店铺反查 + `ui`；`confirm` 事件与 `agent:confirm:1:13` 提议键正常；跨用户 messages 被拒、无 token 401。
+
+## 简历加固（2026-12-23）：证据、护栏与交付
+
+> 定位：投简历前把"功能做完"补成"可验证、可量化、可演示"。明确不做评论/地区/用户管理等 CRUD 打磨，也不引入 Kafka/微服务/K8s（过度设计易被追问穿）。
+
+- **上传修复与鉴权**：multipart 10MB/50MB + 类型白名单 + 路径 normalize 防穿越；`UploadAuthInterceptor` 要求 C 端登录或商家 token；前端图片上传前压缩；管理端 `el-upload` 补 token 头。
+- **自动化测试（20 个用例，`mvn test` 全绿）**：秒杀并发 60 线程抢 10 库存 → 恰 10 成功、0 超卖、DB 库存 0/订单 10；确认门 GETDEL 幂等 + 重复确认被拒 + Lua 一人一单拦截；订单详情/列表 IDOR 拒绝与 UiSink；会话归属/标题截断/历史 route·ui 还原；Router 截断 JSON 解析；上传匿名 401/商家 token/类型/超限/穿越；限流/用量/限流 error 事件/Actuator health。原会改 Redis 的手工 GEO `test()` 已移除。
+- **AgentEval 黄金评测（真实 LLM，`RUN_AGENT_EVAL=true` 才跑）**：路由 **8/8（100%）**；探店"附近火锅"工具命中 6 店并写 UiSink；规则问答命中"已核销"；秒杀门 proposal=true + confirm 键写入 + 无订单落库。报告 `backend/target/agent-eval-report.txt`。
+- **LLM 护栏与观测**：Lua 滑动窗口限流 `agent:rate:<userId>`（默认 10/min）；`ChatStreamSupport`（chatResponse）捕获流式 usage（`stream-usage: true`）实测一次签到对话 Prompt 5395 / Completion 103 / 总 5498 → `agent:usage:<userId>` Hash + `GET /agent/usage`；`/actuator/health`、`/actuator/metrics` + 指标 `zhiwei.agent.chat.requests`、`chat.duration`、`rate_limited`、`confirm{result}`（Actuator 不经 MVC 拦截器，演示环境公开）。
+- **待办**：④ JMeter/wrk 实测秒杀 QPS/P99 与 AI 首 token 延迟；⑤ 多阶段 Dockerfile + compose 全栈一键起 + README 同步/GIF + 清理提交；README 目前仍有用户本地未提交改动（移除课程出处说明），不要覆盖。
+
 ## 可选加分项（时间富余再做）
 
 1. Actuator + Spring AI Micrometer 观测；token 用量按用户记 Redis hash `agent:usage:<userId>`（成本意识）。
