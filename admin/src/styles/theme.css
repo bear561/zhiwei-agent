@@ -1,0 +1,189 @@
+/* 知味后台视觉系统：食帖 / 点菜单（与 C 端同源 token） */
+:root,
+:root:root {
+  --z-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif;
+  --z-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  --z-ink: #1b2a24;
+  --z-paper: #edf1ea;
+  --z-card: #fbfcf8;
+  --z-red: #c8442a;
+  --z-jade: #2e6b58;
+  --z-mustard: #d39a2c;
+  --z-line: rgba(27, 42, 36, 0.14);
+  --z-line-soft: rgba(27, 42, 36, 0.08);
+  --z-ink-60: rgba(27, 42, 36, 0.62);
+  --z-ink-45: rgba(27, 42, 36, 0.46);
+
+  --el-color-primary: var(--z-red);
+  --el-color-primary-light-3: #d87a66;
+  --el-color-primary-light-5: #e3a597;
+  --el-color-primary-light-7: #efc7bd;
+  --el-color-primary-light-8: #f5d9d3;
+  --el-color-primary-light-9: #faede9;
+  --el-color-primary-dark-2: #a2361f;
+  --el-color-success: var(--z-jade);
+  --el-color-warning: var(--z-mustard);
+  --el-color-danger: var(--z-red);
+  --el-color-error: var(--z-red);
+
+  --el-text-color-primary: var(--z-ink);
+  --el-text-color-regular: rgba(27, 42, 36, 0.76);
+  --el-text-color-secondary: var(--z-ink-45);
+  --el-text-color-placeholder: rgba(27, 42, 36, 0.36);
+  --el-border-color: var(--z-line);
+  --el-border-color-light: var(--z-line-soft);
+  --el-border-color-lighter: var(--z-line-soft);
+  --el-fill-color-blank: #ffffff;
+  --el-bg-color: var(--z-card);
+  --el-bg-color-overlay: var(--z-card);
+  --el-bg-color-page: var(--z-paper);
+  --el-border-radius-base: 8px;
+  --el-font-family: var(--z-sans);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--z-paper);
+  color: var(--z-ink);
+  font-family: var(--z-sans);
+  -webkit-font-smoothing: antialiased;
+}
+#app { min-height: 100vh; }
+
+::selection { background: rgba(200, 68, 42, 0.2); }
+
+/* ---------- 通用纸卡面板 ---------- */
+.panel {
+  background: var(--z-card);
+  border: 1px solid var(--z-line);
+  border-radius: 12px;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--z-line-soft);
+}
+.panel-head-left { min-width: 0; }
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--z-serif);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--z-ink);
+}
+.panel-title::before {
+  content: "";
+  width: 3px;
+  height: 15px;
+  border-radius: 1px;
+  background: var(--z-red);
+}
+.panel-hint { margin: 5px 0 0; font-size: 12px; color: var(--z-ink-45); line-height: 1.5; }
+.panel-body { padding: 18px 20px 20px; }
+.table-wrap { padding: 4px 8px 14px; }
+
+/* 状态色签（与 C 端一致） */
+.status-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.status-chip.done { background: #dbe8e1; color: #235849; }
+.status-chip.wait { background: #f3e6c8; color: #7c5711; }
+.status-chip.off { background: #e3e6e1; color: #58645d; }
+
+.money { font-family: var(--z-serif); font-weight: 700; color: var(--z-red); }
+
+/* ---------- Element Plus 适配（body 前缀盖过按需异步加载的组件样式） ---------- */
+body .el-button { border-radius: 8px; font-weight: 500; }
+body .el-button--small { border-radius: 6px; }
+body .el-button--primary {
+  --el-button-bg-color: var(--z-red);
+  --el-button-border-color: var(--z-red);
+  --el-button-hover-bg-color: #b63c25;
+  --el-button-hover-border-color: #b63c25;
+  --el-button-active-bg-color: #9f331f;
+  --el-button-active-border-color: #9f331f;
+  --el-button-disabled-bg-color: #e3a597;
+  --el-button-disabled-border-color: #e3a597;
+}
+
+body .el-form-item__label { font-size: 12.5px; color: var(--z-ink-60); font-weight: 500; }
+body .el-form--label-top .el-form-item__label { margin-bottom: 4px; line-height: 1.4; height: auto; }
+
+body .el-input__wrapper,
+body .el-select__wrapper {
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px var(--z-line) inset;
+}
+body .el-input__wrapper:hover,
+body .el-select__wrapper:hover { box-shadow: 0 0 0 1px rgba(27, 42, 36, 0.28) inset; }
+body .el-input__wrapper.is-focus,
+body .el-select__wrapper.is-focused { box-shadow: 0 0 0 1px var(--z-red) inset; }
+body .el-input__inner { color: var(--z-ink); }
+body .el-input__inner::placeholder { color: rgba(27, 42, 36, 0.36); }
+body .el-textarea__inner {
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px var(--z-line) inset;
+  font-family: inherit;
+  color: var(--z-ink);
+}
+body .el-textarea__inner:focus { box-shadow: 0 0 0 1px var(--z-red) inset; }
+
+body .el-table {
+  --el-table-border-color: var(--z-line-soft);
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: transparent;
+  --el-table-header-text-color: var(--z-ink-45);
+  --el-table-text-color: var(--z-ink);
+  --el-table-row-hover-bg-color: #f5ebe5;
+  font-size: 13px;
+}
+body .el-table th.el-table__cell { font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
+body .el-table .cell { line-height: 1.5; }
+body .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell { background: #f6f8f4; }
+
+body .el-pagination { --el-pagination-hover-color: var(--z-red); font-weight: 500; }
+body .el-pagination .el-pager li { font-family: var(--z-serif); }
+body .el-pagination .el-pager li.is-active { color: var(--z-red); }
+
+body .el-dialog {
+  background: var(--z-card);
+  border: 1px solid var(--z-line);
+  border-radius: 12px;
+  box-shadow: 0 24px 60px -28px rgba(27, 42, 36, 0.45);
+  padding: 20px 22px;
+}
+body .el-dialog__header {
+  margin-right: 0;
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--z-line-soft);
+}
+body .el-dialog__title {
+  font-family: var(--z-serif);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--z-ink);
+}
+body .el-dialog__footer { padding-top: 12px; }
+body .el-overlay { background-color: rgba(23, 37, 31, 0.42); }
+
+body .el-empty__description p { color: var(--z-ink-45); font-size: 13px; }
