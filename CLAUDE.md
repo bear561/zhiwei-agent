@@ -22,6 +22,24 @@ docker exec zhiwei-redis redis-cli <命令>    # 抽查 Redis 数据
 - `hmdp.sql` 无建库语句，靠 `MYSQL_DATABASE=zhiwei` 建库；初始化脚本**仅空卷首启执行**，重灌数据 = `docker compose down -v`（销毁卷，慎用）。
 - `.env`（gitignored，模板 `.env.example`）只供 compose 读取；**Spring 进程不读 .env**，需要用户级环境变量 `DB_PASSWORD`（`[Environment]::SetEnvironmentVariable('DB_PASSWORD','<密码>','User')`，重开终端生效）。
 
+### Docker 全栈部署（2026-12-23）
+
+```bash
+./scripts/deploy-docker.sh        # 构建 jar + frontend/admin dist → docker compose --profile app up -d --build
+docker compose --profile app ps
+```
+
+- 默认 `docker compose up -d` 仍只起 MySQL/Redis；`profile app` 追加 `backend`(8081)、`frontend`(8080→80)、`admin`(8082→80)。
+- 镜像为**宿主预构建产物 + 轻量运行时**（JRE 21 / nginx:alpine），不在容器内跑 Maven/npm；改代码后需重跑脚本或手动 `mvn package` + `npm run build`。
+- 后端容器 env 覆盖：`SPRING_DATASOURCE_URL`（mysql:3306）、`SPRING_DATA_REDIS_HOST=redis`、`SPRING_DATA_REDIS_PORT=6379`、`SPRING_AI_VECTORSTORE_REDIS_URI=redis://redis:6379`、`ZHIWEI_UPLOAD_IMAGE_DIR=/data/imgs/`；`env_file: .env` 注入三个 Key。
+- 共享卷 `imgs-data`：backend 写 `/data/imgs/`，frontend/admin nginx 以 `/imgs/` alias 伺服；frontend 首启把镜像内 `/seed-imgs` 复制到卷（`.seeded` 标记）。
+- nginx：`/api/` → `http://backend:8081/`（`proxy_buffering off` + 300s 超时保证 SSE）；客户端上传上限 50m。
+
+### 压测脚本
+
+- `node scripts/bench/seckill-bench.mjs --voucher <id> --token-prefix <p> --users 1500 --total 1500 --concurrency 100`（token 需在 Redis 预置 `login:token:<prefix><n>`，每个 token 对应用户 id；跑完清理测试券/订单/Redis key 与 stream 记录）。
+- `node scripts/bench/agent-latency.mjs --token <token> --runs 6`（auto 路由只读问题，采集 route/firstToken/total 延迟）。
+
 ### 后端（mvn 必须在 backend/ 下执行，或 `mvn -f backend/pom.xml`）
 
 ```powershell
