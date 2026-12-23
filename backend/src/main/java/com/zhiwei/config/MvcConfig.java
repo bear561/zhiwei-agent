@@ -3,6 +3,7 @@ package com.zhiwei.config;
 import com.zhiwei.utils.AdminAuthInterceptor;
 import com.zhiwei.utils.LoginIntercepor;
 import com.zhiwei.utils.RefreshTokenIntercepor;
+import com.zhiwei.utils.UploadAuthInterceptor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -43,6 +44,10 @@ public class MvcConfig implements WebMvcConfigurer {
         registry.addInterceptor(new AdminAuthInterceptor(stringRedisTemplate))
                 .addPathPatterns("/admin/**", "/shop", "/voucher", "/voucher/seckill")
                 .excludePathPatterns("/admin/login")
+                .order(2);
+        // 上传鉴权（2026-12-23）：须 C 端已登录或持有效商家 token（兼容管理端上传）
+        registry.addInterceptor(new UploadAuthInterceptor(stringRedisTemplate))
+                .addPathPatterns("/upload/**")
                 .order(2);
     }
 }

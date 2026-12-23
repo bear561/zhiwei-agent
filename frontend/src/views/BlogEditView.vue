@@ -26,6 +26,7 @@ import { showFailToast, showSuccessToast } from 'vant'
 import { uploadBlog, deleteBlogPic } from '@/api/upload'
 import { shopsByName } from '@/api/shop'
 import { saveBlog } from '@/api/blog'
+import { compressImage, isAcceptedImage, MAX_UPLOAD_BYTES } from '@/utils/image'
 
 const router = useRouter()
 const files = ref([]) // {url, rawPath, file}
@@ -40,9 +41,22 @@ const submitting = ref(false)
 async function afterRead(item) {
   const list = Array.isArray(item) ? item : [item]
   for (const it of list) {
+    const file = it.file
+    if (!isAcceptedImage(file)) {
+      it.status = 'failed'
+      showFailToast('只支持 JPG/PNG/WebP/GIF 图片')
+      continue
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      it.status = 'failed'
+      showFailToast('单张图片不能超过 10MB')
+      continue
+    }
     it.status = 'uploading'
     try {
-      const r = await uploadBlog(it.file)
+      const uploadFile = await compressImage(file)
+      if (uploadFile.size > MAX_UPLOAD_BYTES) throw new Error('图片压缩后仍超过 10MB，请换一张')
+      const r = await uploadBlog(uploadFile)
       it.rawPath = r.data // 原始路径 /blogs/...（删除时用）
       it.url = '/imgs' + r.data
       it.status = 'done'
