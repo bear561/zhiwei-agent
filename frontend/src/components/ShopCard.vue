@@ -1,17 +1,18 @@
 <template>
   <div class="card shop-card" @click="$router.push(`/shop/${shop.id}`)">
-    <van-image :src="firstImg" fit="cover" width="90" height="90" radius="6" />
+    <van-image :src="firstImg" fit="cover" width="88" height="88" radius="7" class="shop-thumb" />
     <div class="shop-info">
       <div class="shop-name">{{ shop.name }}</div>
       <div class="row">
-        <van-rate :model-value="(shop.score || 0) / 10" readonly allow-half size="12" color="#ff6633" void-icon="star" void-color="#eee" />
+        <van-rate :model-value="(shop.score || 0) / 10" readonly allow-half size="12" color="#c8442a"
+          void-icon="star" void-color="#dfe5dd" />
         <span class="muted">{{ shop.comments }}条</span>
       </div>
       <div class="row">
         <span class="price">¥{{ shop.avgPrice }}/人</span>
-        <van-tag v-if="shop.distance != null" plain type="primary">{{ formatDistance(shop.distance) }}</van-tag>
+        <span v-if="shop.distance != null" class="dist">{{ formatDistance(shop.distance) }}</span>
       </div>
-      <div class="muted addr">{{ shop.address }}</div>
+      <div class="muted addr">{{ shop.area }} · {{ shop.address }}</div>
     </div>
   </div>
 </template>
@@ -24,9 +25,21 @@ const formatDistance = d => (d >= 1000 ? (d / 1000).toFixed(1) + 'km' : Math.rou
 </script>
 
 <style scoped>
-.shop-card { display: flex; gap: 10px; cursor: pointer; }
+.shop-card { display: flex; gap: 12px; cursor: pointer; padding: 12px; }
+.shop-thumb { flex-shrink: 0; background: var(--z-paper); }
 .shop-info { flex: 1; min-width: 0; }
-.shop-name { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.shop-name {
+  margin-bottom: 4px;
+  font-family: var(--z-serif);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--z-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .row { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+.dist { padding: 1px 6px; border-radius: 4px; background: #dbe8e1; color: #235849; font-size: 11px; }
 .addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

@@ -1,31 +1,39 @@
 <template>
-  <div>
+  <div class="other-page">
     <van-nav-bar title="TA 的主页" left-arrow @click-left="$router.back()" />
+
     <div class="card user-card" v-if="user">
-      <van-image round width="60" height="60" :src="user.icon || '/imgs/icons/default-icon.png'" />
+      <van-image round width="60" height="60" :src="user.icon || '/imgs/icons/default-icon.png'"
+        class="avatar" />
       <div class="u-info">
         <div class="u-name">{{ user.nickName }}</div>
-        <div class="muted" v-if="info">{{ info.city || '' }} {{ info.fans || 0 }}粉丝 · {{ info.followee || 0 }}关注</div>
+        <div class="u-meta" v-if="info">
+          <span>{{ info.city || '未填写城市' }}</span>
+          <span>{{ info.fans || 0 }} 粉丝</span>
+          <span>{{ info.followee || 0 }} 关注</span>
+        </div>
       </div>
-      <van-button v-if="!isSelf" size="small" :type="followed ? 'default' : 'primary'" round @click="onFollow">
+      <van-button v-if="!isSelf" size="small" :type="followed ? 'default' : 'primary'" class="follow-btn"
+        @click="onFollow">
         {{ followed ? '已关注' : '关注' }}
       </van-button>
     </div>
 
-    <div class="card" v-if="common.length">
-      <div class="muted">共同关注</div>
+    <div class="card common-card" v-if="common.length">
+      <div class="common-label">共同关注</div>
       <div class="common">
         <span v-for="u in common" :key="u.id" class="common-item">
-          <van-image round width="24" height="24" :src="u.icon || '/imgs/icons/default-icon.png'" />
+          <van-image round width="22" height="22" :src="u.icon || '/imgs/icons/default-icon.png'" />
           {{ u.nickName }}
         </span>
       </div>
     </div>
 
+    <div class="sec-title">TA 的食帖</div>
     <van-list v-model:loading="loading" :finished="finished" finished-text="没有更多了" @load="loadBlogs">
       <BlogCard v-for="b in blogs" :key="b.id" :blog="b" @like="onLike" />
     </van-list>
-    <van-empty v-if="finished && blogs.length === 0" description="TA 还没有发笔记" />
+    <van-empty v-if="finished && blogs.length === 0" description="TA 还没发过食帖" />
   </div>
 </template>
 
@@ -88,9 +96,36 @@ async function onLike(blog) {
 </script>
 
 <style scoped>
-.user-card { display: flex; align-items: center; gap: 12px; }
-.u-info { flex: 1; }
-.u-name { font-size: 16px; font-weight: 600; }
-.common { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
-.common-item { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.other-page { padding-bottom: 12px; }
+
+.user-card { display: flex; align-items: center; gap: 12px; padding: 14px; }
+.avatar { flex-shrink: 0; background: var(--z-paper); border: 1px solid var(--z-line-soft); }
+.u-info { flex: 1; min-width: 0; }
+.u-name {
+  font-family: var(--z-serif);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--z-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.u-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; font-size: 12px; color: var(--z-ink-45); }
+.follow-btn { flex-shrink: 0; border-radius: 6px; padding: 0 14px; }
+
+.common-card { padding: 11px 14px; }
+.common-label { font-size: 12px; color: var(--z-ink-45); }
+.common { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.common-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px 3px 4px;
+  border: 1px solid var(--z-line);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+  color: var(--z-ink-60);
+}
 </style>

@@ -1,14 +1,36 @@
 :root {
-  --van-primary-color: #ff6633;
-  --van-danger-color: #ff6633;
+  /* 知味视觉系统：食帖与点菜单 —— 青瓷纸面 / 松墨 / 宣白 / 朱砂 / 竹青 / 姜黄 */
+  --z-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif;
+  --z-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+  --z-ink: #1b2a24;
+  --z-paper: #edf1ea;
+  --z-card: #fbfcf8;
+  --z-red: #c8442a;
+  --z-jade: #2e6b58;
+  --z-mustard: #d39a2c;
+  --z-line: rgba(27, 42, 36, 0.14);
+  --z-line-soft: rgba(27, 42, 36, 0.08);
+  --z-ink-60: rgba(27, 42, 36, 0.62);
+  --z-ink-45: rgba(27, 42, 36, 0.46);
+
+  --van-primary-color: var(--z-red);
+  --van-danger-color: var(--z-red);
+  --van-text-color: var(--z-ink);
+  --van-text-color-2: var(--z-ink-60);
+  --van-text-color-3: var(--z-ink-45);
+  --van-border-color: var(--z-line);
+  --van-background: var(--z-paper);
+  --van-background-2: var(--z-card);
 }
 
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
-  background: #f5f5f5;
-  font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
+  background: var(--z-paper);
+  color: var(--z-ink);
+  font-family: var(--z-sans);
+  -webkit-font-smoothing: antialiased;
 }
 
 /* 桌面窄屏居中，真机全宽（移动 H5 观感） */
@@ -16,23 +38,65 @@ body {
   max-width: 540px;
   margin: 0 auto;
   min-height: 100vh;
-  background: #fff;
+  background: var(--z-paper);
 }
 
 .page { padding-bottom: 50px; }
 
 .card {
-  background: #fff;
-  border-radius: 8px;
-  margin: 8px;
-  padding: 10px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  background: var(--z-card);
+  border: 1px solid var(--z-line);
+  border-radius: 10px;
+  margin: 10px 12px;
+  padding: 12px 14px;
 }
 
-.blog-content { line-height: 1.7; word-break: break-all; }
+.blog-content { line-height: 1.8; word-break: break-word; font-size: 15px; }
 .blog-content img { max-width: 100%; }
 
-.img-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.img-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 
-.muted { color: #999; font-size: 12px; }
-.price { color: #ff6633; font-weight: 600; }
+.muted { color: var(--z-ink-45); font-size: 12px; }
+.price { color: var(--z-red); font-weight: 600; }
+
+/* 章节标题：朱砂竖条 + 宋体标题（各页统一） */
+.sec-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 18px 14px 8px;
+  font-family: var(--z-serif);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--z-ink);
+}
+.sec-title::before {
+  content: "";
+  width: 3px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--z-red);
+}
+.sec-title .sec-hint {
+  margin-left: auto;
+  font-family: var(--z-sans);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--z-ink-45);
+}
+
+/* 顶栏统一：青瓷纸面 + 宋体标题 */
+.van-nav-bar {
+  --van-nav-bar-background: var(--z-paper);
+  --van-nav-bar-title-text-color: var(--z-ink);
+  --van-nav-bar-icon-color: var(--z-ink);
+  --van-nav-bar-text-color: var(--z-ink);
+}
+.van-nav-bar__title { font-family: var(--z-serif); font-weight: 700; letter-spacing: 0.02em; }
+.van-nav-bar::after { border-bottom-color: var(--z-line) !important; }
+
+/* 空态 / 提示统一墨色 */
+.van-empty__description { color: var(--z-ink-45); }
+.van-empty__image { opacity: 0.72; }
