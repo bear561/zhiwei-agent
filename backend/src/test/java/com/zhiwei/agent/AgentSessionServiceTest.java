@@ -1,0 +1,107 @@
+package com.zhiwei.agent;
+
+import com.zhiwei.agent.dto.ChatMessageView;
+import com.zhiwei.agent.dto.ConversationSummary;
+import com.zhiwei.agent.memory.RedisChatMemoryRepository;
+import com.zhiwei.agent.service.AgentSessionService;
+import jakarta.annotation.Resource;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 会话归属与历史回放测试（2026-12-23）：
+ * 用户前缀隔离、摘要标题截断、历史消息带 route/ui 持久化还原。
+ *
+ * @author xiongjie
+ * @since 2026-12-23
+ */
+@SpringBootTest
+class AgentSessionServiceTest {
+
+    private static final long OWNER = 9_400_001L;
+    private static final long OTHER = 9_400_002L;
+    private static final String CONV_ID = OWNER + ":sessiontest";
+
+    @Resource
+    private AgentSessionService sessionService;
+
+    @Resource
+    private RedisChatMemoryRepository memoryRepository;
+
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
+
+    @AfterEach
+    void cleanup() {
+        stringRedisTemplate.delete("agent:chat:mem:" + CONV_ID);
+    }
+
+    @Test
+    void conversationSummary_messagesAndOwnership() {
+        String longQuestion = "附近有什么好吃的川菜馆子推荐一下，最好离得近一点，人均不要太高";
+        memoryRepository.saveAll(CONV_ID, List.of(
+                new UserMessage(longQuestion),
+                new AssistantMessage("附近这几家川菜评分不错，需要我帮你看看优惠券吗？")
+        ));
+        memoryRepository.annotateLastAssistant(CONV_ID,
+                "{\"agent\":\"ORDER\",\"reason\":\"跨轮指代秒杀\"}",
+                "{\"shops\":[{\"id\":1,\"name\":\"测试店\"}]}");
+
+        // 摘要：标题取首条用户消息并截断，消息数/活跃时间非空
+        List<ConversationSummary> summaries = sessionService.listConversations(OWNER);
+        ConversationSummary summary = summaries.stream()
+                .filter(s -> CONV_ID.equals(s.id()))
+                .findFirst().orElse(null);
+        assertNotNull(summary, "应能查到本用户会话摘要");
+        assertTrue(summary.title().endsWith("…"), "长标题应截断加省略号");
+        assertEquals(24, summary.title().length() - 1, "标题正文最多 24 字");
+        assertEquals(2, summary.messageCount());
+        assertTrue(summary.lastActiveAt().matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"));
+        assertTrue(sessionService.listConversations(OTHER).stream().noneMatch(s -> CONV_ID.equals(s.id())),
+                "其他用户不能看到此会话");
+
+        // 历史回放：role 映射 + route/ui 还原
+        List<ChatMessageView> messages = sessionService.listMessages(OWNER, CONV_ID);
+        assertEquals(2, messages.size());
+        assertEquals("user", messages.get(0).role());
+        assertEquals("assistant", messages.get(1).role());
+        assertTrue(messages.get(0).route() == null && messages.get(0).ui() == null);
+        assertTrue(messages.get(1).route() instanceof Map<?, ?> route && "ORDER".equals(route.get("agent")));
+        Object ui = messages.get(1).ui();
+        assertTrue(ui instanceof Map<?, ?> map && map.get("shops") instanceof List<?>);
+        assertEquals(1, ((List<?>) ((Map<?, ?>) ui).get("shops")).size());
+    }
+
+    @Test
+    void ownershipAndIdempotentResolution() {
+        String convId = OWNER + ":abc";
+        // 跨用户：不归属、读消息为空、删除失败
+        assertFalse(sessionService.belongsTo(OTHER, convId));
+        assertTrue(sessionService.listMessages(OTHER, convId).isEmpty());
+        assertFalse(sessionService.deleteConversation(OTHER, convId));
+
+        // 会话 id：已是本人前缀则幂等；否则补前缀
+        assertEquals(convId, sessionService.resolveConversationId(OWNER, convId));
+        assertEquals(OWNER + ":abc", sessionService.resolveConversationId(OWNER, "abc"));
+        String generated = sessionService.resolveConversationId(OWNER, null);
+        assertTrue(generated.startsWith(OWNER + ":") && generated.length() > (OWNER + ":").length());
+        assertEquals(OWNER + ":" + OTHER + ":abc", sessionService.resolveConversationId(OWNER, OTHER + ":abc"),
+                "他人前缀的 id 不得被直接复用");
+
+        // 本人删除成功，记忆键移除
+        assertTrue(sessionService.deleteConversation(OWNER, convId));
+        assertFalse(Boolean.TRUE.equals(stringRedisTemplate.hasKey("agent:chat:mem:" + convId)));
+    }
+}
