@@ -45,7 +45,10 @@ public class RouterAgentService {
         return fallback();
     }
 
-    private RouteDecision parseLenient(String raw) {
+    /**
+     * 宽容解析路由输出（包级可见便于单元测试）：去围栏 → 补截断 → 正则兜底
+     */
+    RouteDecision parseLenient(String raw) {
         if (StrUtil.isBlank(raw)) {
             return null;
         }

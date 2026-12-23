@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhiwei.agent.dto.OrderBrief;
 import com.zhiwei.agent.dto.OrderProposal;
 import com.zhiwei.agent.dto.ProposalSink;
+import com.zhiwei.agent.dto.UiSink;
 import com.zhiwei.agent.dto.VoucherBrief;
 import com.zhiwei.dto.Result;
 import com.zhiwei.entity.SeckillVoucher;
@@ -60,7 +61,12 @@ public class OrderTools {
                 .eq(status != null, "status", status)
                 .orderByDesc("create_time")
                 .list();
-        return orders.stream().map(OrderBrief::from).toList();
+        List<OrderBrief> briefs = orders.stream().map(OrderBrief::from).toList();
+        // 结构化 UI：订单卡片经 SSE ui 事件展示
+        if (toolContext.getContext().get("uiSink") instanceof UiSink sink) {
+            briefs.forEach(sink::addOrder);
+        }
+        return briefs;
     }
 
     @Tool(description = "根据订单ID查询订单详情；仅允许查询当前用户本人的订单，他人订单一律拒绝")
@@ -70,7 +76,11 @@ public class OrderTools {
         if (order == null || !order.getUserId().equals(userId(toolContext))) {
             return null;
         }
-        return OrderBrief.from(order);
+        OrderBrief brief = OrderBrief.from(order);
+        if (toolContext.getContext().get("uiSink") instanceof UiSink sink) {
+            sink.addOrder(brief);
+        }
+        return brief;
     }
 
     @Tool(description = "查询店铺优惠券的使用规则，重点解读 rules 字段（使用限制、有效期、限购说明）")

@@ -6,14 +6,20 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhiwei.agent.dto.ChatRequest;
 import com.zhiwei.agent.dto.ProposalSink;
 import com.zhiwei.agent.dto.RouteDecision;
+import com.zhiwei.agent.dto.UiSink;
+import com.zhiwei.agent.dto.UsageSink;
 import com.zhiwei.agent.service.AgentDispatcher;
+import com.zhiwei.agent.service.AgentRateLimiter;
 import com.zhiwei.agent.service.AgentSessionService;
+import com.zhiwei.agent.service.AgentUsageService;
 import com.zhiwei.agent.service.ExplorerAgentService;
 import com.zhiwei.agent.service.OrderAgentService;
 import com.zhiwei.agent.service.RouterAgentService;
 import com.zhiwei.agent.service.ServiceAgentService;
 import com.zhiwei.dto.Result;
 import com.zhiwei.utils.UserHolder;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -61,6 +67,15 @@ public class AgentChatController {
     private AgentSessionService sessionService;
 
     @Resource
+    private AgentRateLimiter rateLimiter;
+
+    @Resource
+    private AgentUsageService usageService;
+
+    @Resource
+    private MeterRegistry meterRegistry;
+
+    @Resource
     private ObjectMapper objectMapper;
 
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -72,20 +87,37 @@ public class AgentChatController {
         if (StrUtil.isBlank(request.getMessage())) {
             return Flux.just(event("error", "消息不能为空"));
         }
+        // 每用户滑动窗口限流（Lua 原子判限）：防单用户刷爆 LLM 成本
+        if (!rateLimiter.tryAcquire(userId)) {
+            return Flux.just(event("error",
+                    "请求太频繁，每分钟最多 " + rateLimiter.limitPerWindow() + " 次，请稍后再试"));
+        }
+        meterRegistry.counter("zhiwei.agent.chat.requests").increment();
+        Timer.Sample timerSample = Timer.start(meterRegistry);
+
         String conversationId = sessionService.resolveConversationId(userId, request.getConversationId());
         // context：userId + 可变 holder（ToolContext Map 不可变/被拷贝，value 引用共享）回传提议
         ProposalSink sink = new ProposalSink();
+        // 结构化卡片 holder：工具写入命中店铺/订单，流结束后发 ui 事件
+        UiSink uiSink = new UiSink();
+        // token 用量 holder：专家流式 chatResponse 捕获 usage，流结束后记入 agent:usage:<userId>
+        UsageSink usageSink = new UsageSink();
         Map<String, Object> toolContext = new ConcurrentHashMap<>();
         toolContext.put("userId", userId);
         toolContext.put("proposalSink", sink);
+        toolContext.put("uiSink", uiSink);
+        toolContext.put("usageSink", usageSink);
 
         String mode = StrUtil.isBlank(request.getMode()) ? "auto" : request.getMode().toLowerCase();
         Flux<ServerSentEvent<String>> head = Flux.empty();
         Flux<String> content;
+        // 路由事件负载留档，随后持久化到本轮助手记忆，返回/刷新后可还原徽标
+        String routeEvent = null;
         if ("auto".equals(mode)) {
             // Phase 4：路由决策 → 分发；route 首事件供前端"已转接"徽标
             RouteDecision decision = routerAgentService.route(request.getMessage());
-            head = Flux.just(event("route", routeJson(decision)));
+            routeEvent = routeJson(decision);
+            head = Flux.just(event("route", routeEvent));
             content = agentDispatcher.dispatch(decision, conversationId, userId, request.getMessage(), toolContext);
         } else {
             content = switch (mode) {
@@ -94,11 +126,34 @@ public class AgentChatController {
                 default -> explorerAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext);
             };
         }
+        final String savedRoute = routeEvent;
         return head
                 .concatWith(content
                         .filter(chunk -> !chunk.isEmpty())
                         .map(chunk -> event("message", chunk)))
                 .concatWith(Flux.defer(() -> {
+                    String uiPayload = null;
+                    Flux<ServerSentEvent<String>> ui = Flux.empty();
+                    if (!uiSink.isEmpty()) {
+                        try {
+                            uiPayload = uiJson(uiSink);
+                            ui = Flux.just(event("ui", uiPayload));
+                        } catch (JsonProcessingException e) {
+                            log.error("UI 卡片序列化失败", e);
+                        }
+                    }
+                    // 把本轮 route/ui 挂到助手记忆条目：离开对话再回来/刷新后可还原卡片与路由徽标
+                    try {
+                        sessionService.annotateLastAssistant(conversationId, savedRoute, uiPayload);
+                    } catch (Exception e) {
+                        log.warn("UI 卡片持久化失败, conversationId={}: {}", conversationId, e.getMessage());
+                    }
+                    // token 用量入账（无 usage 时仍累计请求数）
+                    try {
+                        usageService.record(userId, usageSink);
+                    } catch (Exception e) {
+                        log.warn("token 用量记录失败, userId={}: {}", userId, e.getMessage());
+                    }
                     Flux<ServerSentEvent<String>> confirm = Flux.empty();
                     if (sink.value != null) {
                         try {
@@ -107,19 +162,35 @@ public class AgentChatController {
                             log.error("提议序列化失败", e);
                         }
                     }
-                    return confirm.concatWith(Mono.just(event("done", conversationId)));
+                    return ui.concatWith(confirm).concatWith(Mono.just(event("done", conversationId)));
                 }))
                 .onErrorResume(e -> {
                     log.error("Agent 对话异常, conversationId={}", conversationId, e);
                     String msg = StrUtil.isBlank(e.getMessage()) ? "服务异常，请稍后重试" : e.getMessage();
                     return Mono.just(event("error", msg));
-                });
+                })
+                .doFinally(signal -> timerSample.stop(meterRegistry.timer("zhiwei.agent.chat.duration")));
+    }
+
+    @GetMapping("/usage")
+    public Result usage() {
+        Long userId = UserHolder.getUser().getId();
+        return Result.ok(usageService.getUsage(userId));
     }
 
     @GetMapping("/conversations")
     public Result conversations() {
         Long userId = UserHolder.getUser().getId();
         return Result.ok(sessionService.listConversations(userId));
+    }
+
+    @GetMapping("/conversations/{id}/messages")
+    public Result conversationMessages(@PathVariable("id") String id) {
+        Long userId = UserHolder.getUser().getId();
+        if (!sessionService.belongsTo(userId, id)) {
+            return Result.fail("会话不存在或无权访问");
+        }
+        return Result.ok(sessionService.listMessages(userId, id));
     }
 
     @DeleteMapping("/conversations/{id}")
@@ -138,6 +209,17 @@ public class AgentChatController {
         } catch (JsonProcessingException e) {
             return "{\"agent\":\"" + decision.agent().name() + "\"}";
         }
+    }
+
+    private String uiJson(UiSink uiSink) throws JsonProcessingException {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        if (!uiSink.shops().isEmpty()) {
+            payload.put("shops", uiSink.shops());
+        }
+        if (!uiSink.orders().isEmpty()) {
+            payload.put("orders", uiSink.orders());
+        }
+        return objectMapper.writeValueAsString(payload);
     }
 
     private ServerSentEvent<String> event(String name, String data) {

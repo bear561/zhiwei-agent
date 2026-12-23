@@ -28,7 +28,65 @@ services:
       - "8001:8001"   # RedisInsight 演示界面
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # ---------- 全栈容器部署（profile=app）：docker compose --profile app up -d --build ----------
+  # 需先在宿主机执行 scripts/deploy.sh 或手动构建 jar / 前端 dist
+  backend:
+    profiles: ["app"]
+    build: ./backend
+    container_name: zhiwei-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Shanghai
+      # 容器内网络覆盖 application.yaml 的本地地址
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/zhiwei?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_AI_VECTORSTORE_REDIS_URI: redis://redis:6379
+      ZHIWEI_UPLOAD_IMAGE_DIR: /data/imgs/
+    ports:
+      - "8081:8081"
+    volumes:
+      - imgs-data:/data/imgs
+
+  frontend:
+    profiles: ["app"]
+    build: ./frontend
+    container_name: zhiwei-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    volumes:
+      - imgs-data:/data/imgs
+
+  admin:
+    profiles: ["app"]
+    build: ./admin
+    container_name: zhiwei-admin
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - frontend
+    ports:
+      - "8082:80"
+    volumes:
+      - imgs-data:/data/imgs
 
 volumes:
   mysql-data:
   redis-data:
+  imgs-data:

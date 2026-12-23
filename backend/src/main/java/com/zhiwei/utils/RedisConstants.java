@@ -35,4 +35,10 @@ public class RedisConstants {
 
     // 店铺按日订单统计（Phase 5，Hash field=yyyyMMdd）
     public static final String ADMIN_ORDER_STATS_KEY = "admin:stats:orders:";
+
+    // Agent 每用户 LLM 调用限流（滑动窗口 ZSet，2026-12-23）
+    public static final String AGENT_RATE_KEY = "agent:rate:";
+
+    // Agent 每用户 token 用量累计（Hash：requests/promptTokens/completionTokens/totalTokens）
+    public static final String AGENT_USAGE_KEY = "agent:usage:";
 }

@@ -1,10 +1,13 @@
 <template>
-  <div>
-    <van-nav-bar title="知味 · 登录" />
-    <div class="login-box">
-      <h2 class="brand">知味</h2>
-      <p class="muted">懂美食，更懂你</p>
-      <van-form @submit="onSubmit">
+  <div class="login-page">
+    <div class="mast">
+      <div class="seal" aria-hidden="true"><span>知</span><span>味</span></div>
+      <h1 class="brand">知味</h1>
+      <p class="tagline">懂美食，更懂你</p>
+    </div>
+
+    <van-form @submit="onSubmit">
+      <div class="form-card">
         <van-cell-group inset>
           <van-field v-model="phone" type="tel" maxlength="11" label="手机号" placeholder="请输入手机号"
             :rules="[{ pattern: /^1[3-9]\d{9}$/, message: '手机号格式错误' }]" />
@@ -17,16 +20,20 @@
             </template>
           </van-field>
         </van-cell-group>
-        <div class="agree">
-          <van-radio-group v-model="agreed" direction="horizontal">
-            <van-radio name="1" shape="square" icon-size="14">
-              <span class="muted">我已阅读并同意《用户协议》</span>
-            </van-radio>
-          </van-radio-group>
-        </div>
-        <van-button block round type="primary" native-type="submit" :loading="loading">登录</van-button>
-      </van-form>
-    </div>
+      </div>
+
+      <div class="agree">
+        <van-radio-group v-model="agreed" direction="horizontal">
+          <van-radio name="1" shape="square" icon-size="14">
+            <span class="agree-text">我已阅读并同意《用户协议》</span>
+          </van-radio>
+        </van-radio-group>
+      </div>
+
+      <div class="submit-wrap">
+        <van-button block type="primary" native-type="submit" :loading="loading" class="login-btn">登录</van-button>
+      </div>
+    </van-form>
   </div>
 </template>
 
@@ -70,7 +77,67 @@ async function onSubmit() {
 </script>
 
 <style scoped>
-.login-box { padding: 30px 16px; }
-.brand { color: #ff6633; margin: 0; }
-.agree { margin: 14px 16px; }
+.login-page { padding: 44px 20px 24px; }
+
+.mast { display: flex; flex-direction: column; align-items: flex-start; margin: 0 4px 30px; }
+.seal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 54px;
+  margin-bottom: 18px;
+  border-radius: 6px;
+  background: var(--z-red);
+  color: #fdf7ef;
+  font-family: var(--z-serif);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.15;
+  transform: rotate(-3deg);
+  box-shadow: 3px 3px 0 rgba(27, 42, 36, 0.16);
+}
+.brand {
+  margin: 0 0 8px;
+  font-family: var(--z-serif);
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.1;
+  color: var(--z-ink);
+}
+.tagline { margin: 0; font-size: 14px; letter-spacing: 0.06em; color: var(--z-ink-60); }
+
+.form-card {
+  overflow: hidden;
+  border: 1px solid var(--z-line);
+  border-radius: 12px;
+  background: var(--z-card);
+}
+.form-card :deep(.van-cell-group--inset) { margin: 0; background: transparent; }
+.form-card :deep(.van-cell) {
+  background: transparent;
+  padding: 12px 14px;
+  font-size: 14px;
+}
+.form-card :deep(.van-cell::after) { border-bottom-color: var(--z-line); left: 14px; right: 14px; }
+.form-card :deep(.van-cell:last-child::after) { display: none; }
+.form-card :deep(.van-field__label) { width: 62px; color: var(--z-ink-60); font-size: 13px; }
+.form-card :deep(.van-field__control) { color: var(--z-ink); }
+.form-card :deep(.van-field__control::placeholder) { color: var(--z-ink-45); }
+.form-card :deep(.van-button--plain) { border-radius: 6px; padding: 0 9px; }
+
+.agree { margin: 14px 4px 18px; }
+.agree-text { font-size: 12px; color: var(--z-ink-45); }
+
+.submit-wrap { padding: 0 2px; }
+.login-btn {
+  height: 44px;
+  border-radius: 8px;
+  font-family: var(--z-serif);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
 </style>

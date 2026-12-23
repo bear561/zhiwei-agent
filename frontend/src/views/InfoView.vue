@@ -1,39 +1,50 @@
 <template>
-  <div>
+  <div class="me-page">
     <van-nav-bar title="我的" />
-    <div class="card user-card" v-if="store.profile">
-      <van-image round width="60" height="60" :src="store.profile.icon || '/imgs/icons/default-icon.png'" />
+
+    <div class="card profile-card" v-if="store.profile">
+      <van-image round width="60" height="60" :src="store.profile.icon || '/imgs/icons/default-icon.png'"
+        class="avatar" />
       <div class="u-info">
         <div class="u-name">{{ store.profile.nickName }}</div>
-        <div class="muted" v-if="store.info">{{ store.info.city || '' }} {{ store.info.fans || 0 }}粉丝 · {{ store.info.followee || 0 }}关注</div>
+        <div class="u-meta" v-if="store.info">
+          <span>{{ store.info.city || '未填写城市' }}</span>
+          <span>{{ store.info.fans || 0 }} 粉丝</span>
+          <span>{{ store.info.followee || 0 }} 关注</span>
+        </div>
       </div>
-      <van-button size="small" plain round @click="$router.push('/me/edit')">编辑</van-button>
+      <van-button size="small" plain class="edit-btn" @click="$router.push('/me/edit')">编辑</van-button>
     </div>
 
     <div class="card sign-card">
-      <span>连续签到 <b class="price">{{ signDays }}</b> 天</span>
-      <van-button size="small" type="primary" round :disabled="signed" @click="onSign">
+      <span class="sign-glyph" aria-hidden="true">签</span>
+      <div class="sign-text">
+        <div class="sign-main">连续签到 <b class="sign-days">{{ signDays }}</b> 天</div>
+        <div class="sign-sub">{{ signed ? '今天已签到，明天继续' : '今天还没签到' }}</div>
+      </div>
+      <van-button size="small" type="primary" class="sign-btn" :disabled="signed" @click="onSign">
         {{ signed ? '已签到' : '签到' }}
       </van-button>
     </div>
 
-    <van-tabs v-model:active="tab" sticky color="#ff6633">
-      <van-tab title="我的笔记">
+    <van-tabs v-model:active="tab" sticky class="me-tabs" color="#c8442a"
+      title-active-color="#1b2a24" title-inactive-color="rgba(27, 42, 36, 0.46)">
+      <van-tab title="我的食帖">
         <van-list v-model:loading="loadingMy" :finished="finishedMy" finished-text="没有更多了" @load="loadMy">
           <BlogCard v-for="b in myBlogs" :key="b.id" :blog="b" @like="onLike" />
         </van-list>
-        <van-empty v-if="finishedMy && myBlogs.length === 0" description="还没有笔记，去发布一篇吧" />
+        <van-empty v-if="finishedMy && myBlogs.length === 0" description="还没发过食帖，写下第一篇吧" />
       </van-tab>
       <van-tab title="关注">
         <van-list v-model:loading="loadingFollow" :finished="finishedFollow" finished-text="没有更多了" @load="loadFollow">
           <BlogCard v-for="b in followFeed" :key="b.id" :blog="b" @like="onLike" />
         </van-list>
-        <van-empty v-if="finishedFollow && followFeed.length === 0" description="关注的人还没有发笔记" />
+        <van-empty v-if="finishedFollow && followFeed.length === 0" description="关注的人还没发过食帖" />
       </van-tab>
     </van-tabs>
 
     <div class="logout-bar">
-      <van-button block plain round type="danger" @click="onLogout">退出登录</van-button>
+      <van-button block plain class="logout-btn" @click="onLogout">退出登录</van-button>
     </div>
   </div>
 </template>
@@ -67,7 +78,9 @@ let offset = 0
 onMounted(async () => {
   await store.loadProfile()
   store.loadInfo().catch(() => {})
-  try { signDays.value = (await signCount()).data || 0 } catch (e) { /* 忽略 */ }
+  try {
+    signDays.value = (await signCount()).data || 0
+  } catch (e) { /* 忽略 */ }
 })
 
 async function loadMy() {
@@ -121,9 +134,56 @@ async function onLogout() {
 </script>
 
 <style scoped>
-.user-card { display: flex; align-items: center; gap: 12px; }
-.u-info { flex: 1; }
-.u-name { font-size: 16px; font-weight: 600; }
-.sign-card { display: flex; justify-content: space-between; align-items: center; }
-.logout-bar { padding: 20px 16px; }
+.me-page { padding-bottom: 12px; }
+
+.profile-card { display: flex; align-items: center; gap: 12px; padding: 14px; }
+.avatar { flex-shrink: 0; background: var(--z-paper); border: 1px solid var(--z-line-soft); }
+.u-info { flex: 1; min-width: 0; }
+.u-name {
+  font-family: var(--z-serif);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--z-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.u-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; font-size: 12px; color: var(--z-ink-45); }
+.edit-btn { flex-shrink: 0; border-radius: 6px; border-color: var(--z-line); color: var(--z-ink); padding: 0 12px; }
+
+.sign-card { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+.sign-glyph {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  background: #f5dcd4;
+  color: #a2361f;
+  font-family: var(--z-serif);
+  font-size: 17px;
+  font-weight: 700;
+}
+.sign-text { flex: 1; min-width: 0; }
+.sign-main { font-size: 13.5px; color: var(--z-ink); }
+.sign-days {
+  display: inline-block;
+  margin: 0 2px;
+  font-family: var(--z-serif);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--z-red);
+}
+.sign-sub { margin-top: 2px; font-size: 11.5px; color: var(--z-ink-45); }
+.sign-btn { flex-shrink: 0; border-radius: 6px; padding: 0 14px; }
+
+.me-tabs :deep(.van-tabs__wrap) { background: var(--z-paper); border-bottom: 1px solid var(--z-line-soft); }
+.me-tabs :deep(.van-tab) { font-size: 14px; letter-spacing: 0.02em; }
+.me-tabs :deep(.van-tabs__line) { border-radius: 2px; }
+
+.logout-bar { padding: 18px 16px 8px; }
+.logout-btn { height: 42px; border-radius: 8px; border-color: rgba(200, 68, 42, 0.45); color: var(--z-red); background: transparent; }
 </style>

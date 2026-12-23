@@ -22,6 +22,24 @@ docker exec zhiwei-redis redis-cli <命令>    # 抽查 Redis 数据
 - `hmdp.sql` 无建库语句，靠 `MYSQL_DATABASE=zhiwei` 建库；初始化脚本**仅空卷首启执行**，重灌数据 = `docker compose down -v`（销毁卷，慎用）。
 - `.env`（gitignored，模板 `.env.example`）只供 compose 读取；**Spring 进程不读 .env**，需要用户级环境变量 `DB_PASSWORD`（`[Environment]::SetEnvironmentVariable('DB_PASSWORD','<密码>','User')`，重开终端生效）。
 
+### Docker 全栈部署（2026-12-23）
+
+```bash
+./scripts/deploy-docker.sh        # 构建 jar + frontend/admin dist → docker compose --profile app up -d --build
+docker compose --profile app ps
+```
+
+- 默认 `docker compose up -d` 仍只起 MySQL/Redis；`profile app` 追加 `backend`(8081)、`frontend`(8080→80)、`admin`(8082→80)。
+- 镜像为**宿主预构建产物 + 轻量运行时**（JRE 21 / nginx:alpine），不在容器内跑 Maven/npm；改代码后需重跑脚本或手动 `mvn package` + `npm run build`。
+- 后端容器 env 覆盖：`SPRING_DATASOURCE_URL`（mysql:3306）、`SPRING_DATA_REDIS_HOST=redis`、`SPRING_DATA_REDIS_PORT=6379`、`SPRING_AI_VECTORSTORE_REDIS_URI=redis://redis:6379`、`ZHIWEI_UPLOAD_IMAGE_DIR=/data/imgs/`；`env_file: .env` 注入三个 Key。
+- 共享卷 `imgs-data`：backend 写 `/data/imgs/`，frontend/admin nginx 以 `/imgs/` alias 伺服；frontend 首启把镜像内 `/seed-imgs` 复制到卷（`.seeded` 标记）。
+- nginx：`/api/` → `http://backend:8081/`（`proxy_buffering off` + 300s 超时保证 SSE）；客户端上传上限 50m。
+
+### 压测脚本
+
+- `node scripts/bench/seckill-bench.mjs --voucher <id> --token-prefix <p> --users 1500 --total 1500 --concurrency 100`（token 需在 Redis 预置 `login:token:<prefix><n>`，每个 token 对应用户 id；跑完清理测试券/订单/Redis key 与 stream 记录）。
+- `node scripts/bench/agent-latency.mjs --token <token> --runs 6`（auto 路由只读问题，采集 route/firstToken/total 延迟）。
+
 ### 后端（mvn 必须在 backend/ 下执行，或 `mvn -f backend/pom.xml`）
 
 ```powershell
@@ -57,20 +75,24 @@ npm run build
 3. 单线程消费 `g1/c1` → Redisson 锁 `lock:order:<userId>` → `proxy.createVoucherOrder`（`@Transactional`：一人一单复查 + `stock > 0` CAS 扣减 + 落库）→ ACK；异常进 `handlePendingList` 重读 PEL。
 4. `AopContext` 基于 ThreadLocal，只能在 servlet 请求线程用；主类已 `@EnableAspectJAutoProxy(exposeProxy = true)`。
 
-**上传**：`UploadController` 落盘目录外置 yaml `zhiwei.upload.image-dir`（指向 `frontend/public/imgs/` 根，`createNewFileName` 自带 `/blogs/{d1}/{d2}/` 前缀）。删除图片 `/upload/blog/delete?name=` 传**接口原始返回 data**（不带 `/imgs` 前缀）。
+**上传**：`UploadController` 落盘目录外置 yaml `zhiwei.upload.image-dir`（指向 `frontend/public/imgs/` 根，`createNewFileName` 自带 `/blogs/{d1}/{d2}/` 前缀）。删除图片 `/upload/blog/delete?name=` 传**接口原始返回 data**（不带 `/imgs` 前缀）。2026-12-23 加固：multipart 单文件 10MB/单请求 50MB；仅 JPG/PNG/WebP/GIF；落盘与删除路径 normalize 限定根目录，删除只接受 `/blogs/d1/d2/uuid.ext`；`/upload/**` 仍跳过 LoginInterceptor 但由 `UploadAuthInterceptor`（order 2）要求 C 端已登录或商家 token 有效（管理端 `el-upload` 须带 `authorization` 头）；前端 `utils/image.js` 上传前压到长边 ≤1600px。
 
 resources：`seckill.lua` / `unlock.lua`、`mapper/VoucherMapper.xml`（namespace 已随包名改 `com.zhiwei`）、`db/hmdp.sql`。
 
 ### 管理端（Phase 5）
 
-商家表 `tb_merchant`（phone/password salt@md5/shop_id），种子 `13900000001 / zhiwei123` 绑定 shop 1；迁移脚本 `db/phase5-admin.sql`（存量库执行须 `mysql --default-character-set=utf8mb4`，否则中文乱码）。登录态独立命名空间 `login:merchant:<token>`（Hash，TTL 720min），`AdminAuthInterceptor`（order 2）拦 `/admin/**`（除 login）+ 移出的写入端点，上下文 `MerchantHolder`。管理端接口强制归属：店铺/券/订单只认绑定 shopId。按日订单统计 hash `admin:stats:orders:<shopId>` 在 `createVoucherOrder` 落库后埋点。`admin/` dev port 5174，token 存 sessionStorage `adminToken`。
+商家表 `tb_merchant`（phone/password salt@md5/shop_id），种子 `13900000001 / zhiwei123` 绑定 shop 1；迁移脚本 `db/phase5-admin.sql`（存量库执行须 `mysql --default-character-set=utf8mb4`，否则中文乱码）。登录态独立命名空间 `login:merchant:<token>`（Hash，TTL 720min），`AdminAuthInterceptor`（order 2）拦 `/admin/**`（除 login）+ 移出的写入端点，上下文 `MerchantHolder`。管理端接口强制归属：店铺/券/订单只认绑定 shopId。按日订单统计 hash `admin:stats:orders:<shopId>` 在 `createVoucherOrder` 落库后埋点。`admin/` dev port 5174，token 存 sessionStorage `adminToken`。视觉与 C 端同源：`admin/src/styles/theme.css`（`--z-*` + Element Plus `--el-*` 变量；Element 组件样式异步加载，覆盖规则须带 `body` 前缀 / `:root:root` 提高优先级）；墨色侧栏 + 纸面主区，`App.vue` 包 `el-config-provider` zh-cn locale。
 
 ### 前端 `frontend/src/`
 
 - Vant 按需引入（unplugin-vue-components + VantResolver）；**函数式组件 Toast/Dialog 样式在 main.js 手动 import**，新用其他函数式组件同理。
+- **视觉系统（食帖/点菜单）**：token 与全局 Vant 变量集中在 `assets/styles/main.css`（`--z-paper/ink/red/jade/mustard`，宋体 `--z-serif`）；新页面复用 `.card`（墨线无阴影）、`.sec-title`（朱砂竖条章节标题），印章/票根母题见 `ChatWelcome.vue`、`BlogDetailView.vue`。
 - `api/http.js`：axios 实例 baseURL `/api`；**每请求**从 sessionStorage 读 token 放 `authorization` 头；`success===false` → reject(errorMsg)；401 → 清 token 跳 `/login`。API 按域拆在 `api/*.js`。
-- 路由 `meta.requiresAuth` 守卫（token 在 sessionStorage）；tabbar 页 `meta.tab`（`/`、`/me`、`/chat`）。`/chat` 目前是骨架，Phase 1 实现。
+- 路由 `meta.requiresAuth` 守卫（token 在 sessionStorage）；tabbar 页 `meta.tab`（`/`、`/me`、`/chat`）。`/chat` 已实现多 Agent 对话（智能路由 + 场景欢迎页 + 历史会话）。
 - **SSE 必须用 fetch + ReadableStream**：axios 不支持流式响应，EventSource 带不了 authorization 头。
+- **AI 对话（/chat）**：欢迎页场景卡 `ChatWelcome.vue`（预设问题走智能路由，手动专家在抽屉）；消息 Markdown 渲染用 `utils/markdown.js`（markdown-it + DOMPurify）；SSE `ui` 事件经 `UiSink`（ToolContext 可变 holder，同 `ProposalSink`）回传店铺/订单卡片 `ChatUiCards.vue`；历史会话走 `/agent/conversations` 摘要 + `/agent/conversations/{id}/messages`，会话 id 存 localStorage。
+- **AI 护栏与观测（2026-12-23）**：`AgentRateLimiter` Lua 滑动窗（`agent:rate:<userId>`，`agent.guard.*`，默认 10 次/60s），超限返回 SSE `error`；专家服务经 `ChatStreamSupport` 改用 `.stream().chatResponse()` 捕获末块 usage（yaml `stream-usage: true`）→ `AgentUsageService` 记 `agent:usage:<userId>` Hash，`GET /agent/usage` 自查；Actuator `health,metrics` + Micrometer 指标 `zhiwei.agent.chat.requests/chat.duration/rate_limited/confirm{result}`。注意 Actuator 端点不经 MVC 拦截器，本地演示公开。
+- **测试**：`mvn test` 共 20 用例（需 MySQL/Redis 容器启动，测试自清理数据）；`AgentEvalTest` 默认跳过（避免 LLM 费用），`RUN_AGENT_EVAL=true mvn "-Dtest=AgentEvalTest" test` 运行，报告 `backend/target/agent-eval-report.txt`。
 - 图片：`public/imgs` 种子图与运行期上传落盘同目录，Vite dev 直接伺服；`vite build` 只在构建时拷 public，生产伺服方案未定。
 
 ### Spring AI 改造铁律（Phase 1 起，详见 PLAN.md）
@@ -86,6 +108,7 @@ resources：`seckill.lua` / `unlock.lua`、`mapper/VoucherMapper.xml`（namespac
 
 - **版本矩阵锁定**（升级需对照 PLAN.md 验证）：Boot 3.5.16 / MyBatis-Plus 3.5.12（**必须带 `mybatis-plus-jsqlparser`**，3.5.9 起分页解析模块拆分，缺它启动 ClassNotFound）/ Redisson 3.52.0 / springdoc 2.8.17 / Spring AI BOM 1.1.8（仅 dependencyManagement，starter 按 Phase 引入）。
 - Java 文件 Javadoc 统一 `@author xiongjie`、`@since 2026-11-30`。
+- **日志**：`resources/logback-spring.xml` 控制台 + 按天滚动文件 `logs/zhiwei.log`（相对启动进程 cwd：根目录 `java -jar` → 根 `logs/`，`backend/` 下 `mvn spring-boot:run` → `backend/logs/`）；归档 `logs/zhiwei.yyyy-MM-dd.N.log.gz`（10MB 切分），保留 7 天 / 500MB；根 `logs/` 下历史 `*.out.log` 是旧手动重定向产物。
 - Git：提交信息用中文 conventional 风格（`feat/fix/docs/refactor/build: 中文描述`）；**不加 Co-Authored-By 或任何 AI 署名尾注**，Contributors 只留用户本人。
 - **PowerShell 5.1 写文件禁用 `Set-Content -Encoding utf8`**（带 BOM 会致 javac 失败）；批量改写用 `[System.IO.File]::WriteAllText` + `UTF8Encoding($false)`。
 - **本机机器级 `JAVA_HOME` 值带字面引号**（`"D:\JDK21"`），git-bash 下 mvn 脚本 cd 失败；临时覆盖 `JAVA_HOME='D:\JDK21' mvn ...`，根治需管理员执行 `[Environment]::SetEnvironmentVariable('JAVA_HOME','D:\JDK21','Machine')`。

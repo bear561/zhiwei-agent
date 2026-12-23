@@ -5,6 +5,7 @@ import com.zhiwei.dto.Result;
 import com.zhiwei.service.IVoucherOrderService;
 import com.zhiwei.utils.RedisConstants;
 import com.zhiwei.utils.UserHolder;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.Resource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,18 +31,29 @@ public class AgentOrderController {
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
+    @Resource
+    private MeterRegistry meterRegistry;
+
     @PostMapping("/confirm")
     public Result confirm(@RequestBody OrderConfirmRequest request) {
         Long userId = UserHolder.getUser().getId();
         if (request.getVoucherId() == null) {
-            return Result.fail("voucherId 不能为空");
+            return rejected("voucherId 不能为空");
         }
         String key = RedisConstants.AGENT_CONFIRM_KEY + userId + ":" + request.getVoucherId();
         // GETDEL 原子取键：null = 过期/未提议/已被消费（重复点击兜底）
         String proposal = stringRedisTemplate.opsForValue().getAndDelete(key);
         if (proposal == null) {
-            return Result.fail("提议已过期或未提议，请让助手重新提议");
+            return rejected("提议已过期或未提议，请让助手重新提议");
         }
-        return voucherOrderService.seckillVoucher(request.getVoucherId(), userId);
+        Result result = voucherOrderService.seckillVoucher(request.getVoucherId(), userId);
+        meterRegistry.counter("zhiwei.agent.confirm",
+                "result", Boolean.TRUE.equals(result.getSuccess()) ? "success" : "rejected").increment();
+        return result;
+    }
+
+    private Result rejected(String message) {
+        meterRegistry.counter("zhiwei.agent.confirm", "result", "rejected").increment();
+        return Result.fail(message);
     }
 }

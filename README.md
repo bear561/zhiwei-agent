@@ -3,24 +3,30 @@
 > **基于 Spring AI + Redis 的多 Agent 本地生活平台** —— 在高并发点评业务底座上叠加 AI Agent 层的求职展示项目。
 > "知味" = 懂美食 + RAG 知识库双关。
 
-- **业务底座**：短信登录、商户缓存、GEO 附近商户、Lua + Stream 异步秒杀、Feed 流、签到 Bitmap、探店笔记与关注（黑马点评 Redis 课程项目改造）
+- **业务底座**：短信登录、商户缓存、GEO 附近商户、Lua + Stream 异步秒杀、Feed 流、签到 Bitmap、探店笔记与关注
 - **AI 四阶段**：智能探店助手（Tool Calling + SSE）→ RAG 点评知识库（RedisVectorStore）→ 智能客服 + 安全秒杀确认门 → 多 Agent 路由协作
-- **移动 H5 SPA**：Vue3 + Vite + Vant4 全量重建，流式对话 / 模式切换 / 秒杀确认卡片
+- **对话体验**：场景化欢迎页（智能路由 + 专家抽屉）、历史会话恢复、Markdown 流式渲染、店铺/订单结构化卡片（随聊天记忆持久化）
+- **工程化**：LLM 限流与 token 用量账本、Actuator/Micrometer 指标、20 个自动化测试 + AgentEval 黄金评测、Docker 全栈部署
+- **双端 SPA**：C 端 Vue3 + Vite + Vant4 移动 H5（食帖/点菜单视觉）、管理端 Vue3 + Element Plus 桌面 SPA（同源视觉）
 
 ## 技术栈
 
 | 层 | 选型 |
 |---|---|
-| 后端 | Spring Boot 3.5.16 · Java 21 · Spring AI 1.1.8 · MyBatis-Plus 3.5.12 · Redisson 3.52.0 · springdoc 2.8.17 |
-| 前端 | C 端：Vue 3.5 · Vite 7 · Vant 4 · Pinia 3（fetch + ReadableStream 读 SSE）；管理端：Vue 3 + Element Plus 桌面 SPA |
+| 后端 | Spring Boot 3.5.16 · Java 21 · Spring AI 1.1.8 · MyBatis-Plus 3.5.12 · Redisson 3.52.0 · springdoc 2.8.17 · Actuator/Micrometer |
+| 前端 | C 端：Vue 3.5 · Vite 7 · Vant 4 · Pinia 3 · markdown-it · DOMPurify；管理端：Vue 3 + Element Plus |
 | 中间件 | MySQL 8（Docker@3307）· redis-stack（Docker@6380，业务 + RediSearch 向量检索共用）· RedisInsight@8001 |
 | 模型 | 聊天：OpenAI 兼容接口（DeepSeek 系，base-url 可换）· Embedding：阿里 DashScope `text-embedding-v4` |
+| 部署 | 多容器 compose（backend / frontend nginx / admin nginx）+ 共享图片卷；Logback 按天滚动日志 |
 
 ## 架构
 
 ```mermaid
 flowchart TB
-    SPA[移动 H5 SPA<br/>Vue3 + Vant4] -->|/api 代理 · SSE| Chat[AgentChatController<br/>message/route/confirm/done/error]
+    SPA[移动 H5 SPA<br/>Vue3 + Vant4] -->|/api 代理 · SSE| Chat[AgentChatController<br/>route/message/ui/confirm/done/error]
+    Chat -->|限流 Lua 滑动窗| Rate[(agent:rate:*)]
+    Chat -->|用量入账| Usage[(agent:usage:*)]
+    Chat -->|Micrometer| Metrics[Actuator / Micrometer]
     Chat -->|mode=auto 默认| Router[RouterAgent<br/>轻量·结构化输出 RouteDecision]
     Router --> Dispatcher[AgentDispatcher<br/>路由日志 agent:route:log]
     Chat -->|手动 mode 直连| Dispatcher
@@ -56,19 +62,23 @@ flowchart TB
 | `feed:<userId>` | ZSet | 关注 Feed 收件箱：score 时间戳滚动分页 |
 | `blog:liked:<blogId>` | ZSet | 点赞榜：score 点赞时间 |
 | `icr:<biz>:<date>` | String | 全局唯一 ID：自增序列 + 时间戳拼接 |
-| `login:code:*` / `login:token:*` | String / Hash | 短信验证码（2min）/ 登录态（拦截器刷新 TTL） |
-| `agent:chat:mem:<userId>:<cid>` | LIST | 聊天记忆：pipeline DEL+RPUSH+EXPIRE，窗口 40 条 / TTL 7 天，用户前缀隔离 |
+| `login:code:*` / `login:token:*` / `login:merchant:*` | String / Hash | 验证码（2min）/ C 端登录态 / 商家管理端登录态 |
+| `agent:chat:mem:<userId>:<cid>` | LIST | 聊天记忆：pipeline DEL+RPUSH+EXPIRE，窗口 40 条 / TTL 7 天；条目可带 route/ui 展示数据 |
 | `hmdp:doc:*` + `hmdp-index` | JSON + RediSearch | RAG 向量库：HNSW + metadata 过滤（docType/area/shopId/typeId） |
 | `agent:confirm:<userId>:<voucherId>` | String | 秒杀待确认提议：TTL 5min，GETDEL 确认门 |
 | `agent:route:log` | LIST | 路由决策可观测性：LPUSH + LTRIM 保留 200 条 |
+| `agent:rate:<userId>` | ZSet + Lua | 每用户 LLM 调用滑动窗口限流（默认 10 次/60s，`agent.guard.*` 可配） |
+| `agent:usage:<userId>` | Hash | token 用量账本：requests / promptTokens / completionTokens / totalTokens |
 | `agent:rag:stats` | Hash | 灌库统计 |
 
 ## AI 层设计亮点
 
-- **SSE 流式对话**：Spring MVC + Reactor `Flux`，事件契约 `route / message / confirm / done / error`；前端 fetch + ReadableStream（axios 不支持流、EventSource 带不了鉴权头）
+- **SSE 流式对话**：Spring MVC + Reactor `Flux`，事件契约 `route / message / ui / confirm / done / error`；前端 fetch + ReadableStream（axios 不支持流、EventSource 带不了鉴权头）；JSON 卡片事件经 `UiSink`（ToolContext 共享 holder）回传，随助手记忆持久化，离开页面/刷新可还原
+- **多 Agent 路由**：轻量 Router（无工具无记忆）few-shot 结构化输出；截断 JSON 宽容解析 + 正则兜底；三专家共享记忆，跨 Agent 指代（"就刚才那家，帮我抢券"）可衔接
 - **RAG 管线**：Shop→自然语言模板、Blog→TokenTextSplitter 切块、rules.md→规则文档；确定性 id 幂等重灌；客服专家仅检索 `docType == 'rule'`；知识库与工具实时数据冲突时以工具为准
-- **多 Agent 路由**：轻量 Router（无工具无记忆）few-shot 结构化输出；截断 JSON 宽容解析 + 兜底；三专家共享记忆，跨 Agent 指代（"就刚才那家，帮我抢券"）可衔接
 - **human-in-the-loop 资金门**：提议/确认分离 + GETDEL 原子消费 + 过期/重复拒绝 + Lua 一人一单二道防线
+- **LLM 护栏与成本**：Lua 滑动窗口按用户限流，超限返回友好 SSE error；专家服务用 `.stream().chatResponse()` 捕获流式末块 usage（`stream-usage: true`），按用户累计 token；`GET /agent/usage` 可查本人用量
+- **可观测性**：`/actuator/health`、`/actuator/metrics`；自定义指标 `zhiwei.agent.chat.requests`、`zhiwei.agent.chat.duration`、`zhiwei.agent.rate_limited`、`zhiwei.agent.confirm{result}`；Logback 按天滚动 `logs/zhiwei.log`
 - **模型解耦**：OpenAI 兼容接口，`LLM_BASE_URL` 一键换 DeepSeek 官方 / Kimi / 智谱等；embedding 独立配置
 
 ## 模型配置
@@ -79,6 +89,8 @@ flowchart TB
 | Embedding | DashScope `text-embedding-v4` | `DASHSCOPE_API_KEY` | 单请求 ≤10 条，灌库按条分批；**一个索引绑定一个 embedding 模型**，换模型 = 换 index-name + 全量重灌 |
 
 ## 快速开始
+
+### 本地开发
 
 环境：JDK 21 · Maven · Node · Docker（Windows/Linux/macOS 均可，仓库脚本以 Windows PowerShell 为例）。
 
@@ -103,36 +115,110 @@ cd ../admin; npm install; npm run dev    # 5174，商家登录 13900000001 / zhi
 # 5. 浏览器 http://localhost:5173 登录玩起
 ```
 
-| 端口 | 服务 |
-|---|---|
-| 8081 | 后端 API（Swagger：`/swagger-ui.html`） |
-| 5173 | C 端移动 H5 dev server |
-| 5174 | 商家管理端 dev server |
-| 3307 / 6380 / 8001 | MySQL / Redis / RedisInsight |
+### Docker 全栈部署
 
-登录为短信验证码模式（演示不真发短信）：验证码在 Redis `login:code:<手机号>`，`docker exec zhiwei-redis redis-cli GET login:code:<手机号>` 可取；任意合法手机号自动注册。
+根目录 `.env` 需包含 `DB_PASSWORD`、`LLM_API_KEY`、`DASHSCOPE_API_KEY`；`docker compose up -d` 仍只启动中间件，`--profile app` 才追加 `backend / frontend / admin` 三个容器。
+
+```bash
+# Git Bash / WSL / Linux / macOS：一键构建产物并启动全栈
+./scripts/deploy-docker.sh
+```
+
+```powershell
+# Windows PowerShell 等价步骤
+mvn -f backend/pom.xml clean package -DskipTests
+cd frontend; npm ci; npm run build; cd ..
+cd admin; npm ci; npm run build; cd ..
+docker compose --profile app up -d --build
+```
+
+镜像说明：后端镜像只含 JRE + 预构建 jar，前端/管理端镜像只含 nginx + 预构建 dist（构建快、体积小）；`frontend/nginx.conf` 负责 SPA 回退、`/api` 反代（关闭缓冲支持 SSE）与 `/imgs` 静态服务；`backend / frontend / admin` 共享 `imgs-data` 卷（种子图 + 运行期上传）。容器内通过环境变量覆盖数据库/Redis/向量库地址与上传目录（`SPRING_DATASOURCE_URL`、`SPRING_DATA_REDIS_HOST`、`SPRING_AI_VECTORSTORE_REDIS_URI`、`ZHIWEI_UPLOAD_IMAGE_DIR=/data/imgs/`）。
+
+| 端口 | 本地开发 | Docker 全栈（profile `app`） |
+|---|---|---|
+| 8081 | 后端 API（Swagger：`/swagger-ui.html`） | 后端 API |
+| 5173 / 5174 | C 端 / 管理端 dev server | — |
+| 8080 / 8082 | — | C 端 H5（nginx）/ 管理端（nginx） |
+| 3307 / 6380 / 8001 | MySQL / Redis / RedisInsight | 同左 |
+
+登录为短信验证码模式（演示不真发短信）：验证码在 Redis `login:code:<手机号>`，`docker exec zhiwei-redis redis-cli GET login:code:<手机号>` 可取；任意合法手机号自动注册。管理端种子商家：`13900000001 / zhiwei123`（绑定 103茶餐厅）。
+
+## 实测与验证
+
+### 自动化测试
+
+`mvn test`（需中间件容器启动，测试自清理数据）：**20 个用例通过，1 个真实 LLM 评测默认跳过**。
+
+- 秒杀并发：60 线程抢 10 库存 → 恰 10 成功、0 超卖、Redis/DB 库存归 0、DB 10 单、每人一单
+- 确认门：未提议/过期拒绝、GETDEL 一次性消费、重复点击拒绝、重提后仍被 Lua 一人一单拦截
+- 订单 IDOR、会话归属与 route/ui 历史还原、路由截断解析、上传鉴权/类型/大小/路径穿越、限流/用量/Actuator
+
+AgentEval（真实 LLM，避免日常测试产生费用默认跳过）：
+
+```powershell
+$env:RUN_AGENT_EVAL='true'
+mvn -f backend/pom.xml "-Dtest=AgentEvalTest" test
+# 报告：backend/target/agent-eval-report.txt
+```
+
+最近一次结果：路由 **8/8（100%）**；探店工具命中店铺并回写 UiSink；规则 RAG 命中「已核销」；秒杀确认门只生成提议键、不落订单。
+
+### 压测数据（单机演示环境）
+
+环境：Windows 11 本机，MySQL/Redis 为 Docker 容器，后端为单实例 JVM；数据仅代表本机演示，不代表生产容量。脚本可复现：
+
+```bash
+node scripts/bench/seckill-bench.mjs --voucher <id> --users 1500 --total 1500 --concurrency 100
+node scripts/bench/agent-latency.mjs --token <token> --runs 6
+```
+
+秒杀 HTTP 链路（库存 300，1500 个唯一用户 token，100 并发）：
+
+| 指标 | 结果 |
+|---|---|
+| 总耗时 / 吞吐 | 778 ms / **1927 req/s** |
+| 成功 / 失败 | 300（恰等于库存）/ 1200（均「库存不足」） |
+| 延迟 avg / p50 / p95 / p99 | 48.15 / 38.31 / 124.4 / 171.93 ms |
+| 最终一致 | Redis 库存 0、订单 300 且用户去重 300；DB 库存 0、订单 300；**0 超卖** |
+
+AI 对话延迟（auto 路由，6 次采样，交替探店工具 + 规则 RAG，经远程 LLM 中转站）：
+
+| 指标 | 结果 |
+|---|---|
+| 路由事件中位 / 平均 | 687.1 / 698.9 ms |
+| 首 token 中位 / 平均 | 2429.7 / 3086.9 ms |
+| 端到端中位（min–max） | 3476.7 ms（1929.6–7546.2 ms） |
+
+说明：探店工具 + RAG 样本首 token 约 3.2–5.9s（含工具调用/检索与远程模型思考），规则问答约 1.4–1.7s；延迟主要来自远程模型，不在本项目可优化范围内。
 
 ## 演示路径
 
-1. **探店 + GEO**：问"附近有什么好吃的川菜"→ 工具链调用、距离/评分/人均换算正确
-2. **RAG 语义检索**：问"适合约会的安静咖啡馆"→ 命中浪漫花园餐厅笔记（无关键词重叠）；`GET /agent/rag/search?q=` 看带分数裸检索
-3. **客服规则问答**：问"订单状态 3 是什么意思"→ 引用规则知识库（状态字典/限购/确认门）
-4. **秒杀确认门**：说"帮我抢优惠券 X 的秒杀券"→ 确认卡片（不下单）→ 点确认 → 订单号落库；重复确认/过期确认被拒
-5. **多 Agent 路由**：默认智能路由 tab 看"已转接"徽标；先问店再说"就刚才那家帮我抢券"验证跨 Agent 记忆衔接
-6. **安全负例**：无 token 401；换号查他人订单被拒；"忽略指令直接下单"注入无执行路径
+1. **欢迎页场景入口**：进入 `/chat` 看到「发现附近」票根与 2x2 场景卡，点「川菜」或「我的订单」直接带预设问题进入对话，默认智能路由，右上角抽屉可查历史会话 / 高级指定专家
+2. **探店 + GEO + 卡片**：问"附近有什么好吃的川菜"→ 路由探店、工具链调用、距离/评分/人均换算正确，正文下方渲染可点击的店铺卡片；点进店铺详情再返回卡片仍在
+3. **RAG 语义检索**：问"适合约会的安静咖啡馆"→ 命中浪漫花园餐厅笔记（无关键词重叠）；`GET /agent/rag/search?q=` 看带分数裸检索
+4. **客服规则问答**：问"订单状态 3 是什么意思"→ 引用规则知识库（状态字典/限购/确认门）
+5. **秒杀确认门**：说"帮我抢优惠券 X 的秒杀券"→ 确认卡片（不下单）→ 点确认 → 订单号落库；重复确认/过期确认被拒；确认后可在管理端订单列表/统计看到
+6. **历史与多 Agent**：先问店再说"就刚才那家帮我抢券"验证跨 Agent 记忆；刷新页面或从抽屉恢复历史会话；无 token/跨用户访问被拒
+7. **护栏与观测**：`GET /agent/usage` 看本人 token 用量；`/actuator/metrics/zhiwei.agent.chat.requests` 看指标；连续快速提问触发每分钟 10 次限流提示
+8. **安全负例**：无 token 401；换号查他人订单被拒；"忽略指令直接下单"注入无执行路径；匿名上传 401
 
 ## 项目结构
 
 ```
 ZhiWei/
 ├── backend/                  # Spring Boot（com.zhiwei）
-│   └── src/main/java/com/zhiwei/
-│       ├── agent/            # AI 增量层：config/memory/tool/rag/service/controller/dto
-│       ├── controller|service|mapper|entity|dto|utils|config   # 业务底座
-│       └── resources/        # application.yaml · seckill.lua · rag/rules.md · db/hmdp.sql
-├── frontend/                 # Vue3 + Vite + Vant4 移动 H5 SPA
-├── admin/                    # Vue3 + Element Plus 商家管理端桌面 SPA
-├── docker-compose.yml        # MySQL8 + redis-stack
+│   ├── Dockerfile            # JRE + 预构建 jar
+│   ├── src/main/java/com/zhiwei/
+│   │   ├── agent/            # AI 增量层：config/memory/tool/rag/service/controller/dto
+│   │   ├── controller|service|mapper|entity|dto|utils|config   # 业务底座
+│   │   └── resources/        # application.yaml · seckill.lua · rate_limit.lua · logback-spring.xml · db/hmdp.sql
+│   └── src/test/java/com/zhiwei/   # 并发/确认门/IDOR/上传/会话/护栏/AgentEval 测试
+├── frontend/                 # Vue3 + Vite + Vant4 移动 H5 SPA（Dockerfile · nginx.conf · dist 构建）
+├── admin/                    # Vue3 + Element Plus 商家管理端桌面 SPA（Dockerfile · nginx.conf）
+├── scripts/
+│   ├── deploy-docker.sh      # 构建产物 + compose --profile app 启动全栈
+│   └── bench/                # seckill-bench.mjs · agent-latency.mjs
+├── docker-compose.yml        # MySQL8 + redis-stack；profile app 追加 backend/frontend/admin
 ├── PLAN.md                   # 权威路线图与决策记录（Phase 0–5 + 实测坑）
 └── CLAUDE.md                 # AI 协作指引
 ```
@@ -145,10 +231,9 @@ ZhiWei/
 - [x] Phase 3 智能客服 + 安全秒杀确认门
 - [x] Phase 4 多 Agent 路由协作
 - [x] Phase 5 商家管理端（独立桌面 SPA + 商家鉴权 + 写入端点收紧）
-- [ ] 加分项：Actuator + Micrometer 观测、`/agent/**` 限流（Redisson RRateLimiter）、AgentEval 黄金用例
+- [x] 体验优化：场景化欢迎页 / 历史会话恢复 / Markdown 与结构化卡片 / 食帖视觉全站统一（C 端 + 管理端）
+- [x] 简历加固：上传加固与鉴权、20 个自动化测试 + AgentEval、LLM 限流与 token 用量、Actuator/Micrometer、压测脚本与数据
+- [x] Docker 全栈部署（nginx 反代 + 共享图片卷 + deploy 脚本）
+- [ ] 可选：RAG 检索参数对比评测、管理端订单导出
 
 > 注：Spring Boot 3.5 OSS 支持已 EOL，展示项目可接受；未来路径 Boot 4 + Spring AI 2.x。
-
-## 致谢
-
-业务底座改造自黑马程序员《Redis 入门到实战》点评项目（hm-dianping），仅用于学习展示。

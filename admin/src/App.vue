@@ -1,7 +1,9 @@
 <template>
-  <router-view />
+  <el-config-provider :locale="zhCn">
+    <router-view />
+  </el-config-provider>
 </template>
 
-<style>
-body { margin: 0; background: #f5f7fa; font-family: 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
-</style>
+<script setup>
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
+</script>

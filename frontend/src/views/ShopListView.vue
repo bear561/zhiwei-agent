@@ -1,13 +1,17 @@
 <template>
-  <div>
-    <van-nav-bar title="商户列表" left-arrow @click-left="$router.back()" />
-    <van-dropdown-menu active-color="#ff6633">
-      <van-dropdown-item v-model="typeId" :options="typeOptions" @change="reload" />
-    </van-dropdown-menu>
+  <div class="shop-list-page">
+    <van-nav-bar title="附近好店" left-arrow @click-left="$router.back()" />
+
+    <div v-if="name" class="search-note">搜索「{{ name }}」的结果</div>
+    <div v-if="!name" class="filter-row" role="tablist" aria-label="商户分类">
+      <button v-for="opt in typeOptions" :key="opt.value" type="button" class="filter-chip"
+        :class="{ active: typeId === opt.value }" @click="selectType(opt.value)">{{ opt.text }}</button>
+    </div>
+
     <van-list v-model:loading="loading" :finished="finished" finished-text="没有更多了" @load="loadShops">
       <ShopCard v-for="s in shops" :key="s.id" :shop="s" />
     </van-list>
-    <van-empty v-if="finished && shops.length === 0" description="暂无商户" />
+    <van-empty v-if="finished && shops.length === 0" description="这一带还没收录商户，换个分类看看" />
   </div>
 </template>
 
@@ -20,9 +24,9 @@ import ShopCard from '@/components/ShopCard.vue'
 const route = useRoute()
 // 老前端固定坐标（杭州），走 GEO 5km 查询
 const X = 120.149993, Y = 30.334229
-const typeId = ref(route.query.type ? Number(route.query.type) : 0)
+const typeId = ref(route.query.type ? Number(route.query.type) : 1)
 const name = ref(route.query.name || '')
-const typeOptions = ref([{ text: '全部分类', value: 0 }])
+const typeOptions = ref([])
 const shops = ref([])
 const loading = ref(false)
 const finished = ref(false)
@@ -32,6 +36,12 @@ onMounted(async () => {
   const r = await shopTypes()
   typeOptions.value.push(...(r.data || []).map(t => ({ text: t.name, value: t.id })))
 })
+
+function selectType(value) {
+  if (typeId.value === value) return
+  typeId.value = value
+  reload()
+}
 
 function reload() {
   shops.value = []
@@ -46,10 +56,8 @@ async function loadShops() {
     let r
     if (name.value) {
       r = await shopsByName(name.value, current)
-    } else if (typeId.value) {
-      r = await shopsByType(typeId.value, current, X, Y)
     } else {
-      r = await shopsByType(1, current, X, Y)
+      r = await shopsByType(typeId.value, current, X, Y)
     }
     const list = r.data || []
     shops.value.push(...list)
@@ -58,3 +66,35 @@ async function loadShops() {
   } catch (e) { finished.value = true } finally { loading.value = false }
 }
 </script>
+
+<style scoped>
+.shop-list-page { padding-bottom: 12px; }
+
+.search-note { margin: 12px 14px 0; font-size: 12px; color: var(--z-ink-60); }
+
+.filter-row {
+  display: flex;
+  gap: 8px;
+  padding: 12px 14px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.filter-row::-webkit-scrollbar { display: none; }
+.filter-chip {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--z-line);
+  border-radius: 6px;
+  background: var(--z-card);
+  color: var(--z-ink);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.filter-chip.active {
+  background: var(--z-ink);
+  border-color: var(--z-ink);
+  color: #f7f5ee;
+}
+</style>

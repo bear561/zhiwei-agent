@@ -1,0 +1,83 @@
+package com.zhiwei.agent.service;
+
+import com.zhiwei.agent.config.AgentGuardProperties;
+import com.zhiwei.agent.dto.UsageSink;
+import com.zhiwei.utils.RedisConstants;
+import jakarta.annotation.Resource;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * LLM 用量账本（2026-12-23）：每用户 Hash agent:usage:<userId>
+ * 记录 requests / promptTokens / completionTokens / totalTokens；
+ * 仅在 provider 返回 usage 时累加 token（流式需 stream-usage=true），请求数始终累加。
+ *
+ * @author xiongjie
+ * @since 2026-12-23
+ */
+@Service
+public class AgentUsageService {
+
+    private static final String F_REQUESTS = "requests";
+    private static final String F_PROMPT = "promptTokens";
+    private static final String F_COMPLETION = "completionTokens";
+    private static final String F_TOTAL = "totalTokens";
+
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
+
+    @Resource
+    private AgentGuardProperties properties;
+
+    public void record(Long userId, UsageSink sink) {
+        if (userId == null) {
+            return;
+        }
+        String key = RedisConstants.AGENT_USAGE_KEY + userId;
+        var hash = stringRedisTemplate.opsForHash();
+        hash.increment(key, F_REQUESTS, 1L);
+        if (sink != null && sink.hasUsage()) {
+            int prompt = sink.promptTokens();
+            int completion = sink.completionTokens();
+            if (prompt > 0) {
+                hash.increment(key, F_PROMPT, (long) prompt);
+            }
+            if (completion > 0) {
+                hash.increment(key, F_COMPLETION, (long) completion);
+            }
+            if (prompt + completion > 0) {
+                hash.increment(key, F_TOTAL, (long) (prompt + completion));
+            }
+        }
+        stringRedisTemplate.expire(key, properties.getUsageTtlDays(), TimeUnit.DAYS);
+    }
+
+    /**
+     * 读取用户累计用量（缺失字段补 0，便于接口直接展示）
+     */
+    public Map<String, Long> getUsage(Long userId) {
+        Map<Object, Object> entries = stringRedisTemplate.opsForHash()
+                .entries(RedisConstants.AGENT_USAGE_KEY + userId);
+        Map<String, Long> result = new LinkedHashMap<>();
+        result.put(F_REQUESTS, toLong(entries.get(F_REQUESTS)));
+        result.put(F_PROMPT, toLong(entries.get(F_PROMPT)));
+        result.put(F_COMPLETION, toLong(entries.get(F_COMPLETION)));
+        result.put(F_TOTAL, toLong(entries.get(F_TOTAL)));
+        return result;
+    }
+
+    private long toLong(Object value) {
+        if (value == null) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+}
