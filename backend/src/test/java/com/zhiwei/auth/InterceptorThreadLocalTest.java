@@ -1,8 +1,8 @@
 package com.zhiwei.auth;
 
 import com.zhiwei.dto.UserDTO;
-import com.zhiwei.utils.LoginIntercepor;
-import com.zhiwei.utils.RefreshTokenIntercepor;
+import com.zhiwei.utils.LoginInterceptor;
+import com.zhiwei.utils.RefreshTokenInterceptor;
 import com.zhiwei.utils.UserHolder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,8 +45,8 @@ class InterceptorThreadLocalTest {
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
     @SuppressWarnings("unchecked")
     private final HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
-    private final RefreshTokenIntercepor refreshInterceptor = new RefreshTokenIntercepor(redis);
-    private final LoginIntercepor loginInterceptor = new LoginIntercepor();
+    private final RefreshTokenInterceptor refreshInterceptor = new RefreshTokenInterceptor(redis);
+    private final LoginInterceptor loginInterceptor = new LoginInterceptor();
 
     @BeforeEach
     void setUp() {

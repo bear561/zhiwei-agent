@@ -7,21 +7,29 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.servlet.AsyncHandlerInterceptor;
-import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * Token 刷新拦截器（order 0，拦 /**）：
+ * 读请求头 {@code authorization}（无 Bearer 前缀）对应的 {@code login:token:<token>} Hash，
+ * 命中则写入 {@link UserHolder} 并滑动续期；未带或无效 token 的请求直接放行，交给后续拦截器判定。
+ * <p>
+ * ThreadLocal 生命周期：preHandle 先清掉线程上可能残留的身份；异步请求开始时在
+ * {@link #afterConcurrentHandlingStarted} 释放（本线程不会再执行 afterCompletion）。
+ *
+ * @author xiongjie
+ * @since 2026-11-30
+ */
+public class RefreshTokenInterceptor implements AsyncHandlerInterceptor {
 
-public class RefreshTokenIntercepor implements AsyncHandlerInterceptor {
+    private final StringRedisTemplate stringRedisTemplate;
 
-    private StringRedisTemplate stringRedisTemplate;
-
-    public RefreshTokenIntercepor(StringRedisTemplate stringRedisTemplate) {
+    public RefreshTokenInterceptor(StringRedisTemplate stringRedisTemplate) {
         this.stringRedisTemplate = stringRedisTemplate;
     }
 
-    //在controller前面拦截
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         // 先清掉本线程可能残留的身份：异步请求（如 SSE）的初始线程不会执行 afterCompletion，
@@ -40,12 +48,10 @@ public class RefreshTokenIntercepor implements AsyncHandlerInterceptor {
         }
 
         UserDTO userDTO = BeanUtil.fillBeanWithMap(userMap, new UserDTO(), false);
-        //存在localThread
+        // 存入 ThreadLocal
         UserHolder.saveUser(userDTO);
-         //刷新redis过期
+        // 刷新redis过期
         stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY + token, RedisConstants.LOGIN_USER_TTL, TimeUnit.MINUTES);
-
-        // 6.放行
         return true;
     }
 
@@ -54,14 +60,12 @@ public class RefreshTokenIntercepor implements AsyncHandlerInterceptor {
      * 必须在这里释放 ThreadLocal，否则用户身份会随线程回到线程池。
      */
     @Override
-    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
+    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) {
         UserHolder.removeUser();
     }
 
-    //在controller后拦截
     @Override
-    public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) throws Exception {
-        //移除用户
+    public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
         UserHolder.removeUser();
     }
 }

@@ -1,17 +1,12 @@
 package com.zhiwei.controller;
 
-
 import com.zhiwei.dto.Result;
-import com.zhiwei.entity.Shop;
 import com.zhiwei.service.IShopService;
+import jakarta.annotation.Resource;
 import org.springframework.web.bind.annotation.*;
 
-import jakarta.annotation.Resource;
-
 /**
- * <p>
- * 前端控制器
- * </p>
+ * 店铺查询接口（C 端只读）。商家写操作统一走 /admin/**（AdminShopController）。
  *
  * @author xiongjie
  * @since 2026-11-30
@@ -21,7 +16,7 @@ import jakarta.annotation.Resource;
 public class ShopController {
 
     @Resource
-    public IShopService shopService;
+    private IShopService shopService;
 
     /**
      * 根据id查询商铺信息
@@ -31,32 +26,6 @@ public class ShopController {
     @GetMapping("/{id}")
     public Result queryShopById(@PathVariable("id") Long id) {
         return shopService.queryById(id);
-//        return shopService.getByLogicEx(id);
-    }
-
-    /**
-     * 新增商铺信息
-     * @param shop 商铺数据
-     * @return 商铺id
-     */
-    @PostMapping
-    public Result saveShop(@RequestBody Shop shop) {
-        // 写入数据库
-        shopService.save(shop);
-        // 返回店铺id
-        return Result.ok(shop.getId());
-    }
-
-    /**
-     * 更新商铺信息
-     * @param shop 商铺数据
-     * @return 无
-     */
-    @PutMapping
-    public Result updateShop(@RequestBody Shop shop) {
-        // 写入数据库
-
-        return shopService.update(shop);
     }
 
     /**
@@ -86,7 +55,6 @@ public class ShopController {
             @RequestParam(value = "name", required = false) String name,
             @RequestParam(value = "current", defaultValue = "1") Integer current
     ) {
-        // 查询已下沉 Service（与 Agent 工具共用单一代码路径）
         return shopService.queryShopByName(name, current);
     }
 }

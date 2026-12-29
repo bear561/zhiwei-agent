@@ -23,7 +23,8 @@ public class PasswordEncoder {
             return false;
         }
         if(!encodedPassword.contains("@")){
-            throw new RuntimeException("密码格式不正确！");
+            // 库中格式异常的记录一律视为不匹配，不向上抛异常
+            return false;
         }
         String[] arr = encodedPassword.split("@");
         // 获取盐

@@ -83,7 +83,8 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         }
         // 2.查询用户
         queryBlogUser(blog);
-        //查询blog是否点赞
+        // 3.当前用户（游客为空）是否已点赞，决定详情页图标状态
+        isBlogLiked(blog);
 
         return Result.ok(blog);
     }
@@ -95,7 +96,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
             return;
         }
         Long userId = user.getId();
-        String key = "blog:liked:" + blog.getId();
+        String key = RedisConstants.BLOG_LIKED_KEY + blog.getId();
         Double score = stringRedisTemplate.opsForZSet().score(key, userId.toString());
         blog.setIsLike(score != null);
     }
@@ -104,7 +105,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     public Result likeBlog(Long id) {
         Long userId = UserHolder.getUser().getId();
         // 1.判断当前用户是否点赞
-        String key = "blog:liked:" + id;
+        String key = RedisConstants.BLOG_LIKED_KEY + id;
         Double score = stringRedisTemplate.opsForZSet().score(key, userId.toString());
         if(score == null) {
             // 2.没点赞  可以点赞 数据库点赞加一 保存到redis
@@ -147,11 +148,17 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     public Result saveBlog(Blog blog) {
         // 获取登录用户
         UserDTO user = UserHolder.getUser();
+        // 只接受业务字段：计数、时间由数据库生成，liked/comments 不允许客户端带入（否则可直接刷上热门）
+        blog.setId(null);
         blog.setUserId(user.getId());
+        blog.setLiked(0);
+        blog.setComments(0);
+        blog.setCreateTime(null);
+        blog.setUpdateTime(null);
         // 保存探店博文
         boolean isSuccess = save(blog);
         if(!isSuccess) {
-            Result.fail("新增笔记失败");
+            return Result.fail("新增笔记失败");
         }
         //查询笔记作者的粉丝
         List<Follow> follows = followService.query().eq("follow_user_id", user.getId()).list();
@@ -159,7 +166,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         for (Follow follow : follows) {
             Long userId = follow.getUserId();
             // 推送 zset
-            String key = "feed:" + userId;
+            String key = RedisConstants.FEED_KEY + userId;
             stringRedisTemplate.opsForZSet().add(key, blog.getId().toString(), System.currentTimeMillis());
         }
         // 返回id

@@ -17,7 +17,6 @@ import com.zhiwei.utils.RegexUtils;
 import com.zhiwei.utils.UserHolder;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.data.redis.connection.BitFieldSubCommands;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -31,9 +30,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
- * <p>
- * 服务实现类
- * </p>
+ * 用户服务：短信验证码登录（Redis 存码 + token 登录态）、登出、Bitmap 签到与连续签到统计。
  *
  * @author xiongjie
  * @since 2026-11-30
@@ -44,124 +41,51 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
-    //短信登陆
-    /*@Override
-    public Result sendCode(String phone, HttpSession session) {
-        // 1.校验手机号
-        if(RegexUtils.isPhoneInvalid(phone)) {
-            // 2.如果不符合 返回
-            return Result.fail("手机号格式错误");
-        }
-
-        // 3.生成验证码
-        String code = RandomUtil.randomNumbers(6);
-        // 4.保存到session
-        session.setAttribute("code", code);
-        // 5.发送验证码
-        log.debug("发送短信验证码成功,验证码:{}" +  code);
-        return Result.ok();
-    }*/
-
-    //基于redis的验证码
+    // 发送短信验证码（演示环境不接短信网关，验证码写 Redis，2 分钟有效）
     @Override
     public Result sendCode(String phone, HttpSession session) {
         // 1.校验手机号
-        if(RegexUtils.isPhoneInvalid(phone)) {
-            // 2.如果不符合 返回
+        if (RegexUtils.isPhoneInvalid(phone)) {
             return Result.fail("手机号格式错误");
         }
-
-        // 3.生成验证码
+        // 2.生成验证码并保存到 redis
         String code = RandomUtil.randomNumbers(6);
-        // 4.保存到redis   set key value ex...
         stringRedisTemplate.opsForValue().set(RedisConstants.LOGIN_CODE_KEY + phone, code, RedisConstants.LOGIN_CODE_TTL, TimeUnit.MINUTES);
-        // 5.发送验证码
-        log.debug("发送短信验证码成功,验证码:{}" +  code);
+        // 3.发送短信（演示环境不真正发送；验证码不落日志）
         return Result.ok();
     }
 
-    //登录
-    /*@Override
-    public Result login(LoginFormDTO loginForm, HttpSession session) {
-        // 1.校验手机号
-        if(RegexUtils.isPhoneInvalid(loginForm.getPhone())) {
-            return Result.fail("手机号格式错误");
-        }
-        // 2.校验验证码
-        Object code = session.getAttribute("code");
-        if(code == null || !code.toString().equals(loginForm.getCode())) {
-            //3.不一致 报错
-            return Result.fail("验证码错误");
-        }
-
-        // 4.一致，数据库查询用户
-        User user = lambdaQuery().eq(User::getPhone, loginForm.getPhone()).one();
-
-        // 5.判断用户是否存在
-        if(user == null) {
-            user = saveWithPhone(loginForm.getPhone());
-        }
-        //6.存在
-
-        //7.不存在
-
-        // 8.保存用户信息到session
-        session.setAttribute("user", user);
-        return Result.ok();
-    }
-
-    //使用手机号注册新用户
-    private User saveWithPhone(String phone) {
-        User user = new User();
-        // 1.设置昵称
-        user.setNickName("user_" + RandomUtil.randomString(10));
-        user.setPhone(phone);
-        //存进数据库
-        save(user);
-        return user;
-    }*/
-
-    //基于redis的实现
+    // 手机号 + 验证码登录，成功返回 token
     @Override
     public Result login(LoginFormDTO loginForm, HttpSession session) {
         //  1.验证手机号
-        if(RegexUtils.isPhoneInvalid(loginForm.getPhone())) {
+        if (RegexUtils.isPhoneInvalid(loginForm.getPhone())) {
             return Result.fail("手机号格式错误");
         }
-        //  2.查询redis看看是否存在这个code
+        //  2.校验 redis 中的验证码
         String code = stringRedisTemplate.opsForValue().get(RedisConstants.LOGIN_CODE_KEY + loginForm.getPhone());
-        if(code == null || !code.equals(loginForm.getCode())) {
-            //  3.不存在或不一致 返回
+        if (code == null || !code.equals(loginForm.getCode())) {
             return Result.fail("验证码错误");
         }
 
-        //  4.存在 查询是否有这个用户
+        //  3.查询用户，不存在则注册
         User user = lambdaQuery().eq(User::getPhone, loginForm.getPhone()).one();
-
-        if(user == null) {
-            //  5.没有, 则注册用户
+        if (user == null) {
             user = saveWithPhone(loginForm.getPhone());
         }
 
-
-        //  6.新增一个token
+        //  4.生成 token，以 Hash 形式把用户信息存入 redis（login:token:<token>）
         String token = UUID.randomUUID().toString(true);
-        System.out.println(token);
-        //  7.把数据存在 hashCode里面
         UserDTO userDTO = BeanUtil.copyProperties(user, UserDTO.class);
-        Map<String, Object> stringObjectMap = BeanUtil.beanToMap(userDTO, new HashMap<>(),
+        Map<String, Object> userMap = BeanUtil.beanToMap(userDTO, new HashMap<>(),
                 CopyOptions.create()
                         .setIgnoreNullValue(true)
                         .setFieldValueEditor((fieldName, fieldValue) -> fieldValue.toString()));
-
-        stringRedisTemplate.opsForHash().putAll(RedisConstants.LOGIN_USER_KEY + token, stringObjectMap);
-        if(stringObjectMap.isEmpty()) {
-            return Result.fail("错误");
+        if (userMap.isEmpty()) {
+            return Result.fail("登录失败");
         }
+        stringRedisTemplate.opsForHash().putAll(RedisConstants.LOGIN_USER_KEY + token, userMap);
         stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY + token, RedisConstants.LOGIN_USER_TTL, TimeUnit.MINUTES);
-        //  8.把token 返回给前端
-
-        //  9.返回结果
         return Result.ok(token);
     }
 
@@ -184,14 +108,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     @Override
     public Result sign(Long userId) {
         LocalDateTime now = LocalDateTime.now();
-        //获取日期
-        String keyPrefix = now.format(DateTimeFormatter.ofPattern(":yyyyMM"));
-        String key = RedisConstants.USER_SIGN_KEY + userId + keyPrefix;
-        //拼接key
-        int dayOfMonth = now.getDayOfMonth();
-        //获取今天是本月的第几天
-        stringRedisTemplate.opsForValue().setBit(key, dayOfMonth - 1, true);
-        // 写入redis setbit key offset 1
+        String key = RedisConstants.USER_SIGN_KEY + userId + now.format(DateTimeFormatter.ofPattern(":yyyyMM"));
+        // 本月第几天 → bit offset（从 0 开始）
+        stringRedisTemplate.opsForValue().setBit(key, now.getDayOfMonth() - 1, true);
         return Result.ok();
     }
 
@@ -203,46 +122,32 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
     @Override
     public Result getSignCount(Long userId) {
-        // 1.从redis拿到sign
-        String dataSub = LocalDateTime.now().format(DateTimeFormatter.ofPattern(":yyyyMM"));
-        int dayOfMonth = LocalDateTime.now().getDayOfMonth();
-        String key = RedisConstants.USER_SIGN_KEY + userId + dataSub;
-
+        LocalDateTime now = LocalDateTime.now();
+        String key = RedisConstants.USER_SIGN_KEY + userId + now.format(DateTimeFormatter.ofPattern(":yyyyMM"));
+        // 取本月从第 1 天到今天的所有位，低位在右
         List<Long> result = stringRedisTemplate.opsForValue().bitField(key,
                 BitFieldSubCommands.create()
-                        .get(BitFieldSubCommands.BitFieldType.unsigned(dayOfMonth))
+                        .get(BitFieldSubCommands.BitFieldType.unsigned(now.getDayOfMonth()))
                         .valueAt(0)
         );
-        if(result == null || result.isEmpty()) {
-            //没有签到
+        if (result == null || result.isEmpty()) {
             return Result.ok(0);
         }
-        // 2.计算连续签到天数
-        Long num = result.getFirst();
-        if(num == null || num == 0) {
-            return Result.ok(0);
-        }
+        // 从今天往前数连续为 1 的位数即连续签到天数
+        long num = result.getFirst() == null ? 0 : result.getFirst();
         int count = 0;
-        while(true) {
-            if ((num & 1) == 0) {
-                break;
-            } else {
-                //有签到就加一
-                count++;
-            }
+        while ((num & 1) == 1) {
+            count++;
             num >>>= 1;
         }
-        // 3.返回结果
         return Result.ok(count);
     }
 
     //使用手机号注册新用户
     private User saveWithPhone(String phone) {
         User user = new User();
-        // 1.设置昵称
         user.setNickName("user_" + RandomUtil.randomString(10));
         user.setPhone(phone);
-        //存进数据库
         save(user);
         return user;
     }

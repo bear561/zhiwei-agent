@@ -20,8 +20,6 @@ public interface IShopService extends IService<Shop> {
     //修改
     Result update(Shop shop);
 
-    Result getByLogicEx(Long id);
-
     Result queryShopByType(Integer typeId, Integer current, Double x, Double y);
 
     //根据名称关键字分页查询（Controller 与 Agent 工具共用单一代码路径）

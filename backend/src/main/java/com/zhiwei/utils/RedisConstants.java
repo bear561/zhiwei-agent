@@ -19,6 +19,11 @@ public class RedisConstants {
     public static final String FEED_KEY = "feed:";
     public static final String SHOP_GEO_KEY = "shop:geo:";
     public static final String USER_SIGN_KEY = "sign:";
+    // 共同关注用的 Set：follows:<userId>
+    public static final String FOLLOW_KEY = "follows:";
+    // 秒杀：订单消息流与用户级分布式锁
+    public static final String ORDER_STREAM_KEY = "stream.orders";
+    public static final String LOCK_ORDER_KEY = "lock:order:";
 
     public static final String SHOP_TYPE_LIST = "cache:shopTypeList";
 

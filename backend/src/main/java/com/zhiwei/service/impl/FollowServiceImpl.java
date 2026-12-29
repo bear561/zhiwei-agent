@@ -41,7 +41,7 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
     @Override
     public Result follow(Long id, Boolean isFollow) {
         Long userId = UserHolder.getUser().getId();
-        String key = "follows:" + userId;
+        String key = RedisConstants.FOLLOW_KEY + userId;
         // 1.判断是否关注还是取关
         if (isFollow) {
             // 关注
@@ -75,9 +75,9 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
     public Result followCommons(Long id) {
         //获取当前用户
         Long userId = UserHolder.getUser().getId();
-        String key1 = "follows:" + userId;
+        String key1 = RedisConstants.FOLLOW_KEY + userId;
         //目标用户
-        String key2 = "follows:" + id;
+        String key2 = RedisConstants.FOLLOW_KEY + id;
         Set<String> intersect = stringRedisTemplate.opsForSet().intersect(key1, key2);
         //解析
         if(intersect == null || intersect.isEmpty()) {

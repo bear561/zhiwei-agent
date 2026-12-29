@@ -11,7 +11,7 @@ import org.springframework.context.annotation.EnableAspectJAutoProxy;
  * @author xiongjie
  * @since 2026-11-30
  */
-@EnableAspectJAutoProxy(exposeProxy = true)
+@EnableAspectJAutoProxy
 @MapperScan("com.zhiwei.mapper")
 @SpringBootApplication
 public class ZhiWeiApplication {
