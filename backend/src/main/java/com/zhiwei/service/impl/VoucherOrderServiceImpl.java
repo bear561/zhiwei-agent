@@ -201,18 +201,38 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Override
     public Result seckillVoucher(Long voucherId, Long userId) {
         long orderId = redisIdWorker.nextId("order");
-        // 1.执行lua脚本：原子判库存 + 一人一单 + 预扣 + 投递 stream.orders
-        Long result = stringRedisTemplate.execute(
+        // 1.执行 Lua：原子判时间窗 + 库存 + 一人一单 + 预扣 + 投递 stream.orders
+        Long result = executeSeckill(voucherId, userId, orderId);
+        // 2.时间窗 / 库存键缺失（Redis 重启或清库）：按数据库自愈一次后重试
+        if (result != null && (result == 5 || result == 6)) {
+            if (!voucherService.healSeckillKeys(voucherId)) {
+                return Result.fail("活动不存在");
+            }
+            result = executeSeckill(voucherId, userId, orderId);
+        }
+        // 3.不为 0 代表没有资格
+        if (result == null || result != 0) {
+            int code = result == null ? -1 : result.intValue();
+            String reason = switch (code) {
+                case 1 -> "库存不足";
+                case 2 -> "不能重复下单";
+                case 3 -> "秒杀尚未开始";
+                case 4 -> "秒杀已结束";
+                case 5, 6 -> "活动暂不可用，请稍后再试";
+                default -> "系统繁忙，请稍后再试";
+            };
+            return Result.fail(reason);
+        }
+        // 4.订单已投递异步队列，先返回订单 id（落库由消费线程完成）
+        return Result.ok(orderId);
+    }
+
+    private Long executeSeckill(Long voucherId, Long userId, long orderId) {
+        return stringRedisTemplate.execute(
                 SECKILL_SCRIPT,
                 Collections.emptyList(),
-                voucherId.toString(), userId.toString(), String.valueOf(orderId)
-        );
-        // 2.不为 0 代表没有资格（1 库存不足 / 2 重复下单）
-        if (result != 0) {
-            return Result.fail(result == 1 ? "库存不足" : "不能重复下单");
-        }
-        // 3.订单已投递异步队列，先返回订单 id（落库由消费线程完成）
-        return Result.ok(orderId);
+                voucherId.toString(), userId.toString(), String.valueOf(orderId),
+                String.valueOf(System.currentTimeMillis()));
     }
 
     /**

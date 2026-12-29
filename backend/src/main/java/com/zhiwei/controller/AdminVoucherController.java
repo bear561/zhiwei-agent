@@ -40,4 +40,12 @@ public class AdminVoucherController {
         voucherService.addSeckillVoucher(voucher);
         return Result.ok(voucher.getId());
     }
+
+    /**
+     * 重建本店秒杀券的 Redis 键（库存缺失时按数据库补建、刷新时间窗），Redis 清库后使用
+     */
+    @PostMapping("/voucher/seckill/sync")
+    public Result syncSeckillKeys() {
+        return Result.ok(voucherService.syncSeckillKeys(MerchantHolder.getMerchant().getShopId()));
+    }
 }
