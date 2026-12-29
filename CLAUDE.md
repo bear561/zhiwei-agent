@@ -46,7 +46,7 @@ docker compose --profile app ps
 ```powershell
 mvn clean package -DskipTests
 mvn spring-boot:run                  # 端口 8081；Swagger: /swagger-ui.html
-mvn test                             # 集成测试，需 MySQL/Redis 容器已启动（37 个通过 + AgentEval 默认跳过）
+mvn test                             # 集成测试，需 MySQL/Redis 容器已启动（38 个通过 + AgentEval 默认跳过）
 mvn test "-Dtest=ZhiWeiApplicationTests#test"   # 单个测试；PowerShell 下 -D 参数必须加引号
 ```
 
@@ -98,8 +98,9 @@ resources：`seckill.lua` / `rate_limit.lua`、`mapper/VoucherMapper.xml`（name
 - **SSE 必须用 fetch + ReadableStream**：axios 不支持流式响应，EventSource 带不了 authorization 头。
 - **AI 对话（/chat）**：欢迎页场景卡 `ChatWelcome.vue`（预设问题走智能路由，手动专家在抽屉）；消息 Markdown 渲染用 `utils/markdown.js`（markdown-it + DOMPurify，带渲染缓存）；SSE `ui` 事件经 `UiSink`（ToolContext 可变 holder，同 `ProposalSink`）回传店铺/订单卡片 `ChatUiCards.vue`；SSE `trace` 事件为调用链（模型/路由/首字/总延迟/token/工具调用列表），气泡下可展开，历史回放同 `/messages` 的 `trace` 字段；历史会话走 `/agent/conversations` 摘要 + `/agent/conversations/{id}/messages`，会话 id 存 localStorage。
 - **调用链（后端）**：`ChatClientConfig` 用 `TracingToolCallback.wrap(...)` 注册全部 `@Tool` 对象（`defaultToolCallbacks`），包装层把每次工具调用的名称/参数摘要/耗时/结果写入 ToolContext 里的 `TraceSink`；新增工具对象只需加入 `wrap(...)` 列表，工具方法本身无需埋点。
+- **记忆条目的展示标注**：`route/ui/trace` 只挂在 `RedisChatMemoryRepository.MemoryEntry` 上，Spring AI 的 `Message` 不携带它们；每轮 `saveAll` 会用 Message 重写整个 LIST，必须先按助手消息顺序与文本合并已有条目的标注再写回（2026-12-29 修复，`AgentSessionServiceTest.annotationsOfEarlierRounds_surviveLaterSaves` 回归）。新增类似的展示字段时要同步合并，否则下一轮会把前面所有轮次的标注抹掉。
 - **AI 护栏与观测（2026-12-23）**：`AgentRateLimiter` Lua 滑动窗（`agent:rate:<userId>`，`agent.guard.*`，默认 10 次/60s），超限返回 SSE `error`；专家服务经 `ChatStreamSupport` 改用 `.stream().chatResponse()` 捕获末块 usage（yaml `stream-usage: true`）→ `AgentUsageService` 记 `agent:usage:<userId>` Hash，`GET /agent/usage` 自查；Actuator `health,metrics` + Micrometer 指标 `zhiwei.agent.chat.requests/chat.duration/rate_limited/confirm{result}`。注意 Actuator 端点不经 MVC 拦截器，本地演示公开。
-- **测试**：`mvn test` 共 38 个 @Test（37 个通过 + `AgentEvalTest` 默认跳过；需 MySQL/Redis 容器启动，测试自清理数据；`InterceptorThreadLocalTest` / `ToolErrorIsolationTest` / `JacksonLongIdTest` 为纯单元测试不依赖容器；`IngestionIncrementalTest` 会调用 DashScope embedding）。`AgentEvalTest` 为 30 条用例的表驱动评测（路由 16 / 探店工具 5 / 规则 RAG 4 / 订单安全门 5），`RUN_AGENT_EVAL=true mvn "-Dtest=AgentEvalTest" test` 运行（需真实 Key 且 rules.md 已灌库），报告 `backend/target/agent-eval-report.txt` 含每条延迟与 p95。
+- **测试**：`mvn test` 共 39 个 @Test（38 个通过 + `AgentEvalTest` 默认跳过；需 MySQL/Redis 容器启动，测试自清理数据；`InterceptorThreadLocalTest` / `ToolErrorIsolationTest` / `JacksonLongIdTest` 为纯单元测试不依赖容器；`IngestionIncrementalTest` 会调用 DashScope embedding）。`AgentEvalTest` 为 30 条用例的表驱动评测（路由 16 / 探店工具 5 / 规则 RAG 4 / 订单安全门 5），`RUN_AGENT_EVAL=true mvn "-Dtest=AgentEvalTest" test` 运行（需真实 Key 且 rules.md 已灌库），报告 `backend/target/agent-eval-report.txt` 含每条延迟与 p95。
 - 图片：`public/imgs` 种子图与运行期上传落盘同目录，Vite dev 直接伺服；生产由 nginx 以共享卷 `/imgs/` alias 伺服（见 Docker 全栈部署）。
 
 ### Spring AI 改造铁律（Phase 1 起，详见 PLAN.md）

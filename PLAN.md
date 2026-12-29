@@ -308,6 +308,7 @@ spring.ai:
 | `83de722` feat | **一人一单唯一索引** | Flyway V2：虚拟生成列 `active_flag = IF(status = 4, NULL, 1)` + 唯一索引 `(user_id, voucher_id, active_flag)`——与"取消后可重新抢购"兼容（MySQL 唯一索引允许多个 NULL）；迁移先清理重复有效订单；`createVoucherOrder` 捕获 `DuplicateKeyException`；`OrderLifecycleTest` 唯一索引用例 |
 | `e18ec0c` feat | **RAG 增量灌库** | 已入库 id 记入 `agent:rag:doc:ids`，重灌时删除源数据已删除/切块变化的旧文档（Redis 向量库额外扫描 `hmdp:doc:*` 发现历史遗留）；`IngestionIncrementalTest` |
 | `4e676f8` fix | **工具异常隔离** | 自定义 `ToolExecutionExceptionProcessor`（@Primary）：工具异常只向模型回传带工具名的通用文案，SQL/表名/异常类名只进日志；`ToolErrorIsolationTest` |
+| 2026-12-29 测试发现 | **历史回放标注丢失修复** | 浏览器实测发现刷新后只有最后一条助手消息带 route/ui/trace：ChatMemory 每轮 `saveAll` 用 Message 重写列表，扩展字段被抹掉。`saveAll` 现按助手消息顺序与文本合并已有标注；`AgentSessionServiceTest.annotationsOfEarlierRounds_surviveLaterSaves` 回归；镜像已重建，刷新后两轮徽标/调用链均还原 |
 
 **已知边界（2026-12-29 第二轮加固后仍未做，面试口径见 docs/interview/02-risk-audit.md）**：多实例消费名固定 `c1`（扩容需配合 XAUTOCLAIM 接管死实例消息）；路由同步阻塞 servlet 线程；商家密码 MD5、Actuator 公开、上传只看 Content-Type；compose 端口默认绑 0.0.0.0（用户决定暂不改，手机联调需要局域网访问）；工具内参数非法（如库存键非数字）仍会抛异常（已被异常隔离兜住，不泄漏细节）。
 

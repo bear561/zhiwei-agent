@@ -8,10 +8,12 @@ import jakarta.annotation.Resource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -116,5 +118,40 @@ class AgentSessionServiceTest {
         // 本人删除成功，记忆键移除
         assertTrue(sessionService.deleteConversation(OWNER, convId));
         assertFalse(Boolean.TRUE.equals(stringRedisTemplate.hasKey("agent:chat:mem:" + convId)));
+    }
+
+    @Test
+    void annotationsOfEarlierRounds_surviveLaterSaves() {
+        String conv = OWNER + ":mergetest";
+        try {
+            // 第 1 轮：写入并标注 route/ui/trace
+            memoryRepository.saveAll(conv, List.of(new UserMessage("附近有什么"), new AssistantMessage("第一家回复")));
+            memoryRepository.annotateLastAssistant(conv,
+                    "{\"agent\":\"EXPLORER\",\"reason\":\"找店\"}",
+                    "{\"shops\":[{\"id\":1,\"name\":\"测试店\"}]}",
+                    "{\"tools\":[{\"name\":\"nearbyShops\"}]}");
+
+            // 第 2 轮：ChatMemory 从仓储读出的只是 Message（不含扩展字段），追加两条后再 saveAll
+            List<Message> messages = new ArrayList<>(memoryRepository.findByConversationId(conv));
+            messages.add(new UserMessage("订单状态3是什么"));
+            messages.add(new AssistantMessage("已核销"));
+            memoryRepository.saveAll(conv, messages);
+            memoryRepository.annotateLastAssistant(conv,
+                    "{\"agent\":\"SERVICE\",\"reason\":\"规则解读\"}",
+                    null,
+                    "{\"tools\":[]}");
+
+            // 历史回放：两轮的展示标注都还在
+            List<ChatMessageView> views = sessionService.listMessages(OWNER, conv);
+            assertEquals(4, views.size());
+            assertTrue(views.get(1).route() instanceof Map<?, ?> r1 && "EXPLORER".equals(r1.get("agent")),
+                    "第 1 轮的路由徽标不应被下一轮保存抹掉");
+            assertNotNull(views.get(1).ui(), "第 1 轮的店铺卡片不应丢失");
+            assertNotNull(views.get(1).trace(), "第 1 轮的调用链不应丢失");
+            assertTrue(views.get(3).route() instanceof Map<?, ?> r2 && "SERVICE".equals(r2.get("agent")));
+            assertTrue(views.get(2).route() == null, "用户消息不带展示标注");
+        } finally {
+            stringRedisTemplate.delete("agent:chat:mem:" + conv);
+        }
     }
 }

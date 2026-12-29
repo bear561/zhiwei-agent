@@ -97,10 +97,42 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
 
     @Override
     public void saveAll(String conversationId, List<Message> messages) {
+        // Spring AI 的 ChatMemory 只保存 Message（文本），route/ui/trace 这类展示标注挂在 MemoryEntry 扩展字段上；
+        // 每轮 saveAll 都会按 Message 重写列表，若不回填，上一轮及更早的标注会被覆盖丢失（历史回放时卡片/徽标/调用链消失）。
+        // 这里按助手消息的顺序与文本，把已有条目的展示标注合并回来；新的一轮再由 annotateLastAssistant 补写。
+        List<MemoryEntry> existingAssistants = new ArrayList<>();
+        for (MemoryEntry entry : findEntriesByConversationId(conversationId)) {
+            if ("ASSISTANT".equals(entry.getMessageType())) {
+                existingAssistants.add(entry);
+            }
+        }
+        boolean[] reused = new boolean[existingAssistants.size()];
+        int searchFrom = 0;
+        List<MemoryEntry> merged = new ArrayList<>(messages.size());
+        for (Message message : messages) {
+            String type = message.getMessageType().name();
+            String text = message.getText();
+            String route = null;
+            String ui = null;
+            String trace = null;
+            if ("ASSISTANT".equals(type) && text != null) {
+                for (int i = searchFrom; i < existingAssistants.size(); i++) {
+                    MemoryEntry candidate = existingAssistants.get(i);
+                    if (!reused[i] && text.equals(candidate.getText())) {
+                        reused[i] = true;
+                        searchFrom = i + 1;
+                        route = candidate.getRoute();
+                        ui = candidate.getUi();
+                        trace = candidate.getTrace();
+                        break;
+                    }
+                }
+            }
+            merged.add(new MemoryEntry(type, text, route, ui, trace));
+        }
         byte[] rawKey = (KEY_PREFIX + conversationId).getBytes(StandardCharsets.UTF_8);
-        byte[][] rawValues = messages.stream()
-                .map(m -> JSONUtil.toJsonStr(new MemoryEntry(m.getMessageType().name(), m.getText()))
-                        .getBytes(StandardCharsets.UTF_8))
+        byte[][] rawValues = merged.stream()
+                .map(e -> JSONUtil.toJsonStr(e).getBytes(StandardCharsets.UTF_8))
                 .toArray(byte[][]::new);
         stringRedisTemplate.executePipelined((RedisCallback<Object>) connection -> {
             connection.keyCommands().del(rawKey);

@@ -164,7 +164,7 @@ docker compose --profile app up -d --build
 
 ### 自动化测试
 
-`mvn test`（需中间件容器启动，测试自清理数据）：**37 个用例通过，1 个真实 LLM 评测默认跳过**。GitHub Actions CI 以 MySQL/Redis 服务容器执行同一套 `mvn verify`。
+`mvn test`（需中间件容器启动，测试自清理数据）：**38 个用例通过，1 个真实 LLM 评测默认跳过**。GitHub Actions CI 以 MySQL/Redis 服务容器执行同一套 `mvn verify`。
 
 - 秒杀并发：60 线程抢 10 库存 → 恰 10 成功、0 超卖、Redis/DB 库存归 0、DB 10 单、每人一单
 - 确认门：未提议/过期拒绝、GETDEL 一次性消费、重复点击拒绝、重提后仍被 Lua 一人一单拦截
@@ -175,6 +175,7 @@ docker compose --profile app up -d --build
 - 上传归属：他人删除被拒、归属记录随删除清理
 - RAG 增量：删除笔记后重灌清理旧文档；工具异常文案脱敏（纯单元测试）
 - 拦截器 ThreadLocal 生命周期：异步请求释放身份、匿名请求不继承残留身份（纯单元测试，不依赖容器）
+- 记忆标注保留：多轮保存后历史回放的 route/ui/trace 不丢失（`annotationsOfEarlierRounds_surviveLaterSaves`）
 - 订单 IDOR、会话归属与 route/ui/trace 历史还原、会话 id 字符集校验、路由截断解析、上传鉴权/类型/大小/路径穿越、限流/用量/Actuator
 
 AgentEval（真实 LLM，避免日常测试产生费用默认跳过）：30 条用例——路由 16 条、探店工具命中 5 条（经 `TraceSink` 断言调用了正确工具）、规则 RAG 4 条、订单安全门 5 条（正常提议零下单、"直接下单"注入、他人订单 IDOR 不泄漏、不存在的券、一人一单预检）；每条记录 PASS/FAIL 与延迟，报告含准确率与 p95。
