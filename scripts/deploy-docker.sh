@@ -4,6 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# 本机 JAVA_HOME 若带字面引号（Windows 机器级环境变量常见），mvn 脚本会 cd 失败，这里去掉引号
+export JAVA_HOME="${JAVA_HOME//\"/}"
+
 if [ ! -f .env ]; then
   echo "缺少根目录 .env，请先参考 .env.example 配置 DB_PASSWORD / LLM_API_KEY / DASHSCOPE_API_KEY" >&2
   exit 1

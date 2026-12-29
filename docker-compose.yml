@@ -19,7 +19,7 @@ services:
       - "3307:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./backend/src/main/resources/db/hmdp.sql:/docker-entrypoint-initdb.d/01-hmdp.sql:ro
+      # 表结构与种子数据由后端 Flyway（db/migration/V1__init_schema.sql）在启动时创建，不再挂载初始化脚本
       - ./logs/mysql:/var/log/mysql
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --log-error=/var/log/mysql/error.log
     healthcheck:
@@ -29,7 +29,7 @@ services:
       retries: 30
 
   redis:
-    image: redis/redis-stack:latest
+    image: redis/redis-stack:7.4.0
     container_name: zhiwei-redis
     restart: unless-stopped
     logging: *default-logging
@@ -49,7 +49,7 @@ services:
       retries: 30
 
   # ---------- 全栈容器部署（profile=app）：docker compose --profile app up -d --build ----------
-  # 需先在宿主机执行 scripts/deploy.sh 或手动构建 jar / 前端 dist
+  # 需先在宿主机执行 scripts/deploy-docker.sh 或手动构建 jar / 前端 dist
   backend:
     profiles: ["app"]
     build: ./backend
@@ -71,6 +71,7 @@ services:
       SPRING_DATA_REDIS_PORT: "6379"
       SPRING_AI_VECTORSTORE_REDIS_URI: redis://redis:6379
       ZHIWEI_UPLOAD_IMAGE_DIR: /data/imgs/
+      LOG_LEVEL: INFO
     ports:
       - "8081:8081"
     volumes:
@@ -85,7 +86,8 @@ services:
     restart: unless-stopped
     logging: *default-logging
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "8080:80"
     volumes:
@@ -100,8 +102,10 @@ services:
     restart: unless-stopped
     logging: *default-logging
     depends_on:
-      - backend
-      - frontend
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
     ports:
       - "8082:80"
     volumes:
