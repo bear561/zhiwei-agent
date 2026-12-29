@@ -16,6 +16,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * 会话管理（模式无关，Phase 3 从 ExplorerAgentService 拆出）：
@@ -30,6 +31,8 @@ public class AgentSessionService {
 
     private static final int TITLE_MAX_LEN = 24;
     private static final DateTimeFormatter LAST_ACTIVE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    /** 客户端会话 id 只允许字母数字与 _ -，最长 64：它最终会成为 Redis key 的一部分 */
+    private static final Pattern CLIENT_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 
     @Resource
     private RedisChatMemoryRepository memoryRepository;
@@ -47,7 +50,11 @@ public class AgentSessionService {
         }
         String trimmed = clientId.trim();
         if (trimmed.startsWith(userId + ":")) {
-            return trimmed;
+            trimmed = trimmed.substring((userId + ":").length());
+        }
+        // 格式不合法（含空白/换行/超长等）一律当作新会话，不让任意字符串进入 Redis key
+        if (!CLIENT_ID_PATTERN.matcher(trimmed).matches()) {
+            return userId + ":" + UUID.randomUUID().toString(true);
         }
         return userId + ":" + trimmed;
     }

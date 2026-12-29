@@ -18,3 +18,18 @@ export function renderMarkdown(text) {
   if (!text) return ''
   return DOMPurify.sanitize(md.render(String(text)))
 }
+
+// 食帖正文等用户产出的富文本：编辑端只做 \n→<br/>，但内容原样入库，
+// 渲染前必须按白名单清洗，否则就是存储型 XSS（可窃取 sessionStorage 里的 token）
+const BLOG_ALLOWED_TAGS = ['br', 'p', 'b', 'i', 'em', 'strong', 'u', 's', 'a', 'img', 'span']
+const BLOG_ALLOWED_ATTR = ['href', 'src', 'alt', 'title', 'target', 'rel']
+
+export function sanitizeHtml(html) {
+  if (!html) return ''
+  return DOMPurify.sanitize(String(html), {
+    ALLOWED_TAGS: BLOG_ALLOWED_TAGS,
+    ALLOWED_ATTR: BLOG_ALLOWED_ATTR,
+    // 图片只允许站内相对路径与 http(s)，阻断 data:/javascript: 等伪协议
+    ALLOWED_URI_REGEXP: /^(?:https?:|\/|#)/i
+  })
+}

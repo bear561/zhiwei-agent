@@ -6,13 +6,14 @@ import com.zhiwei.dto.UserDTO;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 
-public class RefreshTokenIntercepor implements HandlerInterceptor {
+public class RefreshTokenIntercepor implements AsyncHandlerInterceptor {
 
     private StringRedisTemplate stringRedisTemplate;
 
@@ -23,6 +24,9 @@ public class RefreshTokenIntercepor implements HandlerInterceptor {
     //在controller前面拦截
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
+        // 先清掉本线程可能残留的身份：异步请求（如 SSE）的初始线程不会执行 afterCompletion，
+        // 不清理的话下一个落到该线程的匿名请求会被当成上一位用户放行（鉴权绕过）
+        UserHolder.removeUser();
         // 1.获取redis-token
         String token = request.getHeader("authorization");
         if (StrUtil.isBlank(token)) {
@@ -43,6 +47,15 @@ public class RefreshTokenIntercepor implements HandlerInterceptor {
 
         // 6.放行
         return true;
+    }
+
+    /**
+     * 异步处理开始（Controller 返回 Flux/SseEmitter 等异步类型时）：此线程不再执行 afterCompletion，
+     * 必须在这里释放 ThreadLocal，否则用户身份会随线程回到线程池。
+     */
+    @Override
+    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
+        UserHolder.removeUser();
     }
 
     //在controller后拦截

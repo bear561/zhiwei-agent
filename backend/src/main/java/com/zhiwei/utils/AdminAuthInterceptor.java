@@ -5,6 +5,7 @@ import com.zhiwei.entity.Merchant;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.util.Map;
@@ -17,7 +18,7 @@ import java.util.concurrent.TimeUnit;
  * @author xiongjie
  * @since 2026-12-10
  */
-public class AdminAuthInterceptor implements HandlerInterceptor {
+public class AdminAuthInterceptor implements AsyncHandlerInterceptor {
 
     private final StringRedisTemplate stringRedisTemplate;
 
@@ -41,6 +42,11 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
         MerchantHolder.saveMerchant(BeanUtil.fillBeanWithMap(map, new Merchant(), true));
         stringRedisTemplate.expire(key, RedisConstants.LOGIN_MERCHANT_TTL, TimeUnit.MINUTES);
         return true;
+    }
+
+    @Override
+    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        MerchantHolder.removeMerchant();
     }
 
     @Override

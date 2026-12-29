@@ -13,7 +13,7 @@
 
     <article class="card post-card">
       <h1 class="title">{{ blog.title }}</h1>
-      <div class="blog-content" v-html="blog.content"></div>
+      <div class="blog-content" v-html="sanitizeHtml(blog.content)"></div>
       <div class="img-grid" v-if="imgs.length">
         <van-image v-for="(img, i) in imgs" :key="i" :src="img" fit="cover" height="110" radius="6"
           @click="preview(i)" />
@@ -58,6 +58,7 @@ import { showFailToast, showImagePreview } from 'vant'
 import { blogById, likeBlog, blogLikes } from '@/api/blog'
 import { shopById } from '@/api/shop'
 import { follow, isFollow } from '@/api/follow'
+import { sanitizeHtml } from '@/utils/markdown'
 
 const route = useRoute()
 const router = useRouter()

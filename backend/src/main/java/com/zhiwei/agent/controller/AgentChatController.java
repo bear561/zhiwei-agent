@@ -48,6 +48,9 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequestMapping("/agent")
 public class AgentChatController {
 
+    /** 单条消息长度上限：防止超大输入把 token 成本与上下文撑爆 */
+    private static final int MAX_MESSAGE_LENGTH = 2000;
+
     @Resource
     private ExplorerAgentService explorerAgentService;
 
@@ -86,6 +89,9 @@ public class AgentChatController {
         Long userId = UserHolder.getUser().getId();
         if (StrUtil.isBlank(request.getMessage())) {
             return Flux.just(event("error", "消息不能为空"));
+        }
+        if (request.getMessage().length() > MAX_MESSAGE_LENGTH) {
+            return Flux.just(event("error", "消息过长，最多 " + MAX_MESSAGE_LENGTH + " 字"));
         }
         // 每用户滑动窗口限流（Lua 原子判限）：防单用户刷爆 LLM 成本
         if (!rateLimiter.tryAcquire(userId)) {

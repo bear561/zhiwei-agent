@@ -8,13 +8,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import lombok.AllArgsConstructor;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 import org.springframework.web.servlet.HandlerInterceptor;
 
-import java.util.Map;
-import java.util.concurrent.TimeUnit;
-
-
-public class LoginIntercepor implements HandlerInterceptor {
+public class LoginIntercepor implements AsyncHandlerInterceptor {
 
 
     //在controller前面拦截
@@ -48,6 +45,14 @@ public class LoginIntercepor implements HandlerInterceptor {
             return false;
         }
         return true;
+    }
+
+    /**
+     * 异步处理开始时释放本线程的用户上下文（同 RefreshTokenIntercepor，防身份随线程残留）
+     */
+    @Override
+    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
+        UserHolder.removeUser();
     }
 
     //在controller后拦截
