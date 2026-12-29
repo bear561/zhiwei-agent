@@ -14,9 +14,21 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return defaultLinkOpen(tokens, idx, options, env, self)
 }
 
+// 渲染结果缓存：流式输出时每个 chunk 都会触发重渲染，缓存避免对历史消息重复解析
+const renderCache = new Map()
+const RENDER_CACHE_MAX = 300
+
 export function renderMarkdown(text) {
   if (!text) return ''
-  return DOMPurify.sanitize(md.render(String(text)))
+  const cached = renderCache.get(text)
+  if (cached !== undefined) return cached
+  const html = DOMPurify.sanitize(md.render(String(text)))
+  if (renderCache.size >= RENDER_CACHE_MAX) {
+    // 简单淘汰：删最早插入的一条
+    renderCache.delete(renderCache.keys().next().value)
+  }
+  renderCache.set(text, html)
+  return html
 }
 
 // 食帖正文等用户产出的富文本：编辑端只做 \n→<br/>，但内容原样入库，

@@ -9,8 +9,10 @@ export const confirmOrder = voucherId => http.post('/agent/order/confirm', { vou
 
 // SSE 必须用 fetch + ReadableStream：axios 实例不支持流式响应，EventSource 带不了 authorization 头。
 // 事件契约：message 逐 chunk（data 可能多行，按 SSE 语义用 \n 重组）、route 路由决策、
-// ui 结构化卡片（{shops,orders}）、confirm 秒杀提议、done 带完整 conversationId、error 带原因。
-export async function streamChat({ message, conversationId, mode, onChunk, onRoute, onUi, onConfirm, onDone, onError, signal }) {
+// ui 结构化卡片（{shops,orders}）、confirm 秒杀提议、trace 调用链（模型/延迟/token/工具调用）、
+// done 带完整 conversationId、error 带原因。
+// 返回 { finished }：true 表示正常读到流结束（收到 done/error 或流关闭）。
+export async function streamChat({ message, conversationId, mode, onChunk, onRoute, onUi, onConfirm, onTrace, onDone, onError, signal }) {
   let resp
   try {
     resp = await fetch('/api/agent/chat', {
@@ -52,17 +54,19 @@ export async function streamChat({ message, conversationId, mode, onChunk, onRou
         const dataLines = []
         for (const line of raw.split('\n')) {
           if (line.startsWith('event:')) event = line.slice(6).trim()
-          else if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, '').replace(/\r$/, ''))
         }
         const data = dataLines.join('\n')
         if (event === 'message') onChunk?.(data)
         else if (event === 'route') onRoute?.(data)
         else if (event === 'ui') onUi?.(data)
         else if (event === 'confirm') onConfirm?.(data)
+        else if (event === 'trace') onTrace?.(data)
         else if (event === 'done') onDone?.(data)
         else if (event === 'error') onError?.(new Error(data || '服务异常'))
       }
     }
+    // 流正常结束：事件解析不再依赖尾随 \n\n，这里已读完 body
   } catch (e) {
     if (e.name !== 'AbortError') onError?.(new Error('连接中断，请重试'))
   }

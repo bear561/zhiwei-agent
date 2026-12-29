@@ -42,6 +42,31 @@
               <span v-else class="text">{{ m.content }}</span>
             </div>
             <ChatUiCards v-if="m.ui" :ui="m.ui" />
+            <div v-if="m.trace" class="trace">
+              <span class="trace-toggle" @click="m.traceOpen = !m.traceOpen">
+                {{ m.traceOpen ? '收起调用链' : `调用链 · ${m.trace.tools?.length || 0} 次工具 · ${ms(m.trace.latency?.totalMs)}` }}
+              </span>
+              <div v-if="m.traceOpen" class="trace-body">
+                <div class="trace-row"><span>模型</span><b>{{ m.trace.model }}</b></div>
+                <div class="trace-row">
+                  <span>延迟</span>
+                  <b>路由 {{ ms(m.trace.latency?.routeMs) }} · 首字 {{ ms(m.trace.latency?.firstChunkMs) }} · 总计 {{ ms(m.trace.latency?.totalMs) }}</b>
+                </div>
+                <div class="trace-row">
+                  <span>Token</span>
+                  <b>输入 {{ m.trace.usage?.promptTokens ?? 0 }} / 输出 {{ m.trace.usage?.completionTokens ?? 0 }}</b>
+                </div>
+                <div v-if="m.trace.tools?.length" class="trace-tools">
+                  <div v-for="(t, j) in m.trace.tools" :key="j" class="trace-tool" :class="{ failed: !t.ok }">
+                    <span class="trace-tool-name">{{ t.name }}</span>
+                    <span class="trace-tool-ms">{{ t.durationMs }} ms</span>
+                    <span v-if="t.error" class="trace-tool-err">{{ t.error }}</span>
+                    <span v-else class="trace-tool-args">{{ t.args }}</span>
+                  </div>
+                </div>
+                <div v-else class="trace-row"><span>工具</span><b>未调用（直接回答）</b></div>
+              </div>
+            </div>
           </div>
         </div>
       </template>
@@ -49,7 +74,7 @@
 
     <div class="chat-input">
       <van-field v-model="draft" placeholder="和知味助手聊聊…" :disabled="streaming" :border="false"
-        @keyup.enter="send()" />
+        @keydown.enter="onEnter" />
       <van-button v-if="streaming" size="small" class="stop-btn" @click="stop">停止</van-button>
       <van-button v-else size="small" type="primary" class="send-btn" :disabled="!draft.trim()"
         @click="send()">发送</van-button>
@@ -103,6 +128,7 @@ import ChatUiCards from '@/components/ChatUiCards.vue'
 const STORAGE_KEY = 'chatClientId'
 const AGENT_LABELS = { EXPLORER: '探店专家', SERVICE: '客服专家', ORDER: '订单专家' }
 const agentLabel = a => AGENT_LABELS[a] || a
+const ms = v => (v == null ? '-' : `${v} ms`)
 
 const draft = ref('')
 const messages = ref([])
@@ -119,9 +145,25 @@ const currentId = ref(conversationId)
 let controller = null
 
 function newClientId() {
-  const id = crypto.randomUUID().replace(/-/g, '')
+  const id = randomId()
   localStorage.setItem(STORAGE_KEY, id)
   return id
+}
+
+// crypto.randomUUID 只在安全上下文（HTTPS/localhost）存在；局域网 IP 或真机联调时降级到 getRandomValues
+function randomId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().replace(/-/g, '')
+  }
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+}
+
+// 中文输入法用回车确认拼音时不发送（composition 期间的 keydown 不触发）
+function onEnter(e) {
+  if (e.isComposing || e.keyCode === 229) return
+  send()
 }
 
 const navTitle = computed(() => {
@@ -145,7 +187,9 @@ function toViewMessages(list) {
     pending: false,
     error: '',
     route: m.route || null,
-    ui: m.ui || null
+    ui: m.ui || null,
+    trace: m.trace || null,
+    traceOpen: false
   }))
 }
 
@@ -168,7 +212,7 @@ async function send(text) {
   if (!message || streaming.value) return
   draft.value = ''
   messages.value.push({ role: 'user', content: message })
-  const reply = reactive({ role: 'assistant', content: '', pending: true, error: '', route: null, ui: null })
+  const reply = reactive({ role: 'assistant', content: '', pending: true, error: '', route: null, ui: null, trace: null, traceOpen: false })
   messages.value.push(reply)
   streaming.value = true
   scrollBottom()
@@ -192,6 +236,9 @@ async function send(text) {
         messages.value.push(reactive({ role: 'confirm', proposal: JSON.parse(data), state: 'pending', result: '' }))
       } catch (e) { /* 忽略坏事件 */ }
       scrollBottom()
+    },
+    onTrace: data => {
+      try { reply.trace = JSON.parse(data) } catch (e) { /* 忽略坏事件 */ }
     },
     onDone: id => {
       if (id) {
@@ -378,6 +425,35 @@ onBeforeUnmount(() => controller?.abort())
   letter-spacing: 0.02em;
 }
 .route-reason { font-size: 12px; color: rgba(27, 42, 36, 0.46); }
+
+/* 调用链面板：可折叠的小字记录 */
+.trace { margin: 4px 1px 0; max-width: 100%; }
+.trace-toggle {
+  font-size: 11.5px;
+  color: var(--jade);
+  cursor: pointer;
+  user-select: none;
+}
+.trace-body {
+  margin-top: 4px;
+  padding: 8px 10px;
+  background: rgba(46, 107, 88, 0.06);
+  border: 1px solid rgba(46, 107, 88, 0.18);
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: rgba(27, 42, 36, 0.72);
+}
+.trace-row { display: flex; gap: 8px; }
+.trace-row span { flex-shrink: 0; color: rgba(27, 42, 36, 0.46); }
+.trace-row b { font-weight: 500; word-break: break-all; }
+.trace-tools { margin-top: 5px; padding-top: 5px; border-top: 1px dashed rgba(46, 107, 88, 0.25); display: flex; flex-direction: column; gap: 3px; }
+.trace-tool { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; }
+.trace-tool-name { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--ink); }
+.trace-tool-ms { color: rgba(27, 42, 36, 0.46); }
+.trace-tool-args { color: rgba(27, 42, 36, 0.55); word-break: break-all; }
+.trace-tool.failed .trace-tool-name { color: var(--red); }
+.trace-tool-err { color: var(--red); word-break: break-all; }
 
 /* Markdown 正文 */
 .md { font-size: 15px; line-height: 1.65; word-break: break-word; }

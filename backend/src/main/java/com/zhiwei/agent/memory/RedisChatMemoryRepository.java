@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 基于 Redis LIST 的聊天记忆仓储（Spring AI 1.1 无内置 Redis 实现）。
  * 键：agent:chat:mem:&lt;conversationId&gt;，元素为 JSON {messageType, text}；
- * saveAll 用 pipeline DEL+RPUSH+EXPIRE 原子重写；遍历用 SCAN 不用 KEYS。
+ * saveAll 用 pipeline DEL+RPUSH+EXPIRE 重写（pipeline 非事务，中间态可能为空列表）；遍历用 SCAN 不用 KEYS。
  *
  * @author xiongjie
  * @since 2026-11-30
@@ -139,8 +139,8 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
      * 给本轮最后一条 ASSISTANT 记忆补挂结构化展示数据（route/ui 原始 JSON 字符串）。
      * 只用于前端还原卡片，不参与模型上下文（toMessage 忽略这两个字段）。
      */
-    public void annotateLastAssistant(String conversationId, String routeJson, String uiJson) {
-        if (routeJson == null && uiJson == null) {
+    public void annotateLastAssistant(String conversationId, String routeJson, String uiJson, String traceJson) {
+        if (routeJson == null && uiJson == null && traceJson == null) {
             return;
         }
         String key = KEY_PREFIX + conversationId;
@@ -153,6 +153,7 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
             if (entry != null && "ASSISTANT".equals(entry.getMessageType())) {
                 entry.setRoute(routeJson);
                 entry.setUi(uiJson);
+                entry.setTrace(traceJson);
                 stringRedisTemplate.opsForList().set(key, i, JSONUtil.toJsonStr(entry));
                 return;
             }
@@ -187,9 +188,11 @@ public class RedisChatMemoryRepository implements ChatMemoryRepository {
         private String route;
         /** 本轮结构化卡片 JSON（{shops,orders}，仅助手消息，展示用，不进模型上下文） */
         private String ui;
+        /** 本轮调用链 JSON（工具调用/token/延迟，仅助手消息，展示用，不进模型上下文） */
+        private String trace;
 
         public MemoryEntry(String messageType, String text) {
-            this(messageType, text, null, null);
+            this(messageType, text, null, null, null);
         }
     }
 }

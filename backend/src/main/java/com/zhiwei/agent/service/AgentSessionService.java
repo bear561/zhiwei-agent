@@ -95,7 +95,7 @@ public class AgentSessionService {
     }
 
     /**
-     * 历史消息（仅 USER/ASSISTANT 文本 + 该轮助手回复的 route/ui 结构化展示数据）：
+     * 历史消息（仅 USER/ASSISTANT 文本 + 该轮助手回复的 route/ui/trace 结构化展示数据）：
      * 调用方须先用 {@link #belongsTo} 校验归属
      */
     public List<ChatMessageView> listMessages(Long userId, String conversationId) {
@@ -108,15 +108,16 @@ public class AgentSessionService {
                         "USER".equals(e.getMessageType()) ? "user" : "assistant",
                         e.getText(),
                         parseJson(e.getRoute()),
-                        parseJson(e.getUi())))
+                        parseJson(e.getUi()),
+                        parseJson(e.getTrace())))
                 .toList();
     }
 
     /**
-     * 给本轮助手记忆补挂 route/ui（前端返回对话或恢复历史时还原卡片与路由徽标）
+     * 给本轮助手记忆补挂 route/ui/trace（前端返回对话或恢复历史时还原卡片、路由徽标与调用链）
      */
-    public void annotateLastAssistant(String conversationId, String routeJson, String uiJson) {
-        memoryRepository.annotateLastAssistant(conversationId, routeJson, uiJson);
+    public void annotateLastAssistant(String conversationId, String routeJson, String uiJson, String traceJson) {
+        memoryRepository.annotateLastAssistant(conversationId, routeJson, uiJson, traceJson);
     }
 
     private Object parseJson(String raw) {

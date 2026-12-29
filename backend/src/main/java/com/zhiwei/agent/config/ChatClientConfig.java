@@ -1,6 +1,7 @@
 package com.zhiwei.agent.config;
 
 import com.zhiwei.agent.memory.RedisChatMemoryRepository;
+import com.zhiwei.agent.tool.TracingToolCallback;
 import com.zhiwei.agent.tool.BlogTools;
 import com.zhiwei.agent.tool.OrderTools;
 import com.zhiwei.agent.tool.ShopTools;
@@ -100,7 +101,7 @@ public class ChatClientConfig {
                         QuestionAnswerAdvisor.builder(vectorStore)
                                 .searchRequest(SearchRequest.builder().topK(4).similarityThreshold(0.5).build())
                                 .build())
-                .defaultTools(shopTools, blogTools, voucherTools, signTools)
+                .defaultToolCallbacks(TracingToolCallback.wrap(shopTools, blogTools, voucherTools, signTools))
                 .build();
     }
 
@@ -118,7 +119,7 @@ public class ChatClientConfig {
                                 .searchRequest(SearchRequest.builder().topK(4).similarityThreshold(0.5)
                                         .filterExpression("docType == 'rule'").build())
                                 .build())
-                .defaultTools(orderTools, voucherTools, signTools)
+                .defaultToolCallbacks(TracingToolCallback.wrap(orderTools, voucherTools, signTools))
                 .build();
     }
 
@@ -132,7 +133,7 @@ public class ChatClientConfig {
                 .defaultSystem(ORDER_SYSTEM_PROMPT)
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
                 // ShopTools：跨 Agent 指代时按店名反查 ID（历史记忆里只有店名）
-                .defaultTools(orderTools, voucherTools, shopTools)
+                .defaultToolCallbacks(TracingToolCallback.wrap(orderTools, voucherTools, shopTools))
                 .build();
     }
 

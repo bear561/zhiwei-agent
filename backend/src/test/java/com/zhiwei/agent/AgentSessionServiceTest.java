@@ -57,7 +57,9 @@ class AgentSessionServiceTest {
         ));
         memoryRepository.annotateLastAssistant(CONV_ID,
                 "{\"agent\":\"ORDER\",\"reason\":\"跨轮指代秒杀\"}",
-                "{\"shops\":[{\"id\":1,\"name\":\"测试店\"}]}");
+                "{\"shops\":[{\"id\":1,\"name\":\"测试店\"}]}",
+                "{\"model\":\"test-model\",\"latency\":{\"routeMs\":5},\"usage\":{\"promptTokens\":100,\"completionTokens\":20},"
+                        + "\"tools\":[{\"name\":\"nearbyShops\",\"args\":\"{}\",\"durationMs\":12,\"ok\":true}]}");
 
         // 摘要：标题取首条用户消息并截断，消息数/活跃时间非空
         List<ConversationSummary> summaries = sessionService.listConversations(OWNER);
@@ -82,6 +84,12 @@ class AgentSessionServiceTest {
         Object ui = messages.get(1).ui();
         assertTrue(ui instanceof Map<?, ?> map && map.get("shops") instanceof List<?>);
         assertEquals(1, ((List<?>) ((Map<?, ?>) ui).get("shops")).size());
+        // 调用链回放：工具调用与 token 用量可还原
+        Object trace = messages.get(1).trace();
+        assertTrue(trace instanceof Map<?, ?> t && "test-model".equals(t.get("model")));
+        assertEquals(1, ((List<?>) ((Map<?, ?>) trace).get("tools")).size());
+        assertEquals(100, ((Map<?, ?>) ((Map<?, ?>) trace).get("usage")).get("promptTokens"));
+        assertTrue(messages.get(0).trace() == null, "用户消息不应带调用链");
     }
 
     @Test
@@ -97,8 +105,13 @@ class AgentSessionServiceTest {
         assertEquals(OWNER + ":abc", sessionService.resolveConversationId(OWNER, "abc"));
         String generated = sessionService.resolveConversationId(OWNER, null);
         assertTrue(generated.startsWith(OWNER + ":") && generated.length() > (OWNER + ":").length());
-        assertEquals(OWNER + ":" + OTHER + ":abc", sessionService.resolveConversationId(OWNER, OTHER + ":abc"),
+        // 含非法字符（如他人前缀的冒号）或超长的 id 不得进入 Redis key，一律当作新会话
+        String otherPrefixed = sessionService.resolveConversationId(OWNER, OTHER + ":abc");
+        assertTrue(otherPrefixed.startsWith(OWNER + ":") && !otherPrefixed.contains(":abc"),
                 "他人前缀的 id 不得被直接复用");
+        assertTrue(otherPrefixed.substring((OWNER + ":").length()).matches("[A-Za-z0-9_-]{1,64}"));
+        String tooLong = sessionService.resolveConversationId(OWNER, "a".repeat(100));
+        assertTrue(tooLong.startsWith(OWNER + ":") && tooLong.length() <= (OWNER + ":").length() + 64);
 
         // 本人删除成功，记忆键移除
         assertTrue(sessionService.deleteConversation(OWNER, convId));
