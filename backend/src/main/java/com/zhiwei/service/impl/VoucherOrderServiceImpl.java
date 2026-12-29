@@ -27,6 +27,7 @@ import org.springframework.data.redis.connection.stream.*;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -308,7 +309,13 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             return;
         }
 
-        this.save(voucherOrder);
+        try {
+            this.save(voucherOrder);
+        } catch (DuplicateKeyException e) {
+            // 数据库唯一索引兜底（uk_user_voucher_active）：Redis 资格判断之后仍有并发写入或 Redis 数据丢失时在此拦截
+            log.error("用户已购，唯一索引拦截重复订单: userId={}, voucherId={}", userId, voucherOrder.getVoucherId());
+            return;
+        }
 
         // Phase 5：店铺按日订单统计埋点（Redis hash，管理端 /admin/stats 读取）
         Voucher voucher = voucherService.getById(voucherOrder.getVoucherId());

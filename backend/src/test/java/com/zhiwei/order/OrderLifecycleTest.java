@@ -16,6 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.time.LocalDateTime;
@@ -24,6 +25,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -157,6 +159,28 @@ class OrderLifecycleTest {
                 System.currentTimeMillis() - 1_000);
         voucherOrderService.cancelExpiredOrders();
         assertEquals(2, seckillVoucherService.getById(voucherId).getStock(), "已取消订单不应再次回补库存");
+    }
+
+    @Test
+    void uniqueIndex_blocksSecondActiveOrder_butAllowsAfterCancel() throws Exception {
+        long userId = 9_200_004L;
+        Result seckill = voucherOrderService.seckillVoucher(voucherId, userId);
+        assertTrue(Boolean.TRUE.equals(seckill.getSuccess()));
+        Long orderId = (Long) seckill.getData();
+        awaitOrder(orderId);
+
+        // 同一用户同一券的第二条有效订单被唯一索引拦截（uk_user_voucher_active）
+        VoucherOrder duplicate = new VoucherOrder()
+                .setId(9_300_100_001L)
+                .setUserId(userId)
+                .setVoucherId(voucherId)
+                .setStatus(SystemConstants.ORDER_UNPAID);
+        assertThrows(DuplicateKeyException.class, () -> voucherOrderService.save(duplicate));
+
+        // 取消后 active_flag 变为 NULL，不再占用一人一名额，可以再次下单
+        assertTrue(voucherOrderService.cancelIfUnpaid(orderId));
+        voucherOrderService.save(duplicate.setId(9_300_100_002L));
+        assertEquals(SystemConstants.ORDER_UNPAID, voucherOrderService.getById(9_300_100_002L).getStatus());
     }
 
     private VoucherOrder awaitOrder(Long orderId) throws InterruptedException {
