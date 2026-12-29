@@ -24,6 +24,7 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.stream.*;
+import org.springframework.data.domain.Range;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
@@ -34,6 +35,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -81,6 +83,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private static final String STREAM_KEY = RedisConstants.ORDER_STREAM_KEY;
     private static final String GROUP_NAME = "g1";
     private static final String CONSUMER_NAME = "c1";
+    /** 单条消息最多投递次数：超过即视为毒消息转入死信流 */
+    private static final int MAX_DELIVERIES = 5;
+    /** PEL 重试间隔：给数据库/网络抖动留恢复时间，也避免瞬间耗尽投递次数 */
+    private static final long PEL_RETRY_BACKOFF_MS = 2_000;
 
     // 自注入事务代理（@Lazy 破循环）：消费线程没有 AopContext（ThreadLocal），用 self 调用保证 @Transactional 生效
     @Resource
@@ -112,7 +118,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     }
 
     /**
-     * Stream 消费者：阻塞读新消息；处理异常时转去重读 PEL（pending list）中未 ACK 的消息。
+     * Stream 消费者：阻塞读新消息并 ACK；处理失败的消息留在 PEL，空闲时用 XCLAIM 重新认领重试
+     *（每次认领投递计数 +1，超过上限转入死信流，见 {@link #evictPoisonMessages()}）。
      */
     private class VoucherOrderHandler implements Runnable {
 
@@ -127,39 +134,82 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                             StreamOffset.create(STREAM_KEY, ReadOffset.lastConsumed())
                     );
                     if (list == null || list.isEmpty()) {
+                        // 2.空闲：重试 PEL 中未 ACK 的消息
+                        retryPending();
                         continue;
                     }
-                    // 2.处理并 ACK
+                    // 3.处理并 ACK
                     MapRecord<String, Object, Object> record = list.get(0);
                     handleVoucherOrder(toOrder(record));
                     stringRedisTemplate.opsForStream().acknowledge(STREAM_KEY, GROUP_NAME, record.getId());
                 } catch (Exception e) {
                     log.error("处理订单异常:", e);
-                    handlePendingList();
+                    retryPending();
                 }
             }
         }
 
         /**
-         * 重读 PEL：from("0") 只会拿到当前消费者未 ACK 的消息，读完即退出。
+         * 重试 PEL：先把投递次数超限的毒消息转存死信并 ACK，再用 XCLAIM 认领空闲超过重试间隔的消息重新处理。
+         * 只认领空闲超过 {@link #PEL_RETRY_BACKOFF_MS} 的消息：刚失败的消息等一等再重试（给数据库/网络恢复时间），
+         * 多实例下也不会抢走其他消费者正在处理的消息。
          */
-        private void handlePendingList() {
-            while (true) {
-                try {
-                    List<MapRecord<String, Object, Object>> list = stringRedisTemplate.opsForStream().read(
-                            Consumer.from(GROUP_NAME, CONSUMER_NAME),
-                            StreamReadOptions.empty().count(1),
-                            StreamOffset.create(STREAM_KEY, ReadOffset.from("0"))
-                    );
-                    if (list == null || list.isEmpty()) {
-                        break;
-                    }
-                    MapRecord<String, Object, Object> record = list.get(0);
-                    handleVoucherOrder(toOrder(record));
-                    stringRedisTemplate.opsForStream().acknowledge(STREAM_KEY, GROUP_NAME, record.getId());
-                } catch (Exception e) {
-                    log.error("处理订单异常:", e);
+        private void retryPending() {
+            try {
+                evictPoisonMessages();
+                PendingMessages pending = stringRedisTemplate.opsForStream()
+                        .pending(STREAM_KEY, GROUP_NAME, Range.unbounded(), 100);
+                if (pending == null || pending.isEmpty()) {
+                    return;
                 }
+                RecordId[] ids = pending.stream().map(PendingMessage::getId).toArray(RecordId[]::new);
+                List<MapRecord<String, Object, Object>> claimed = stringRedisTemplate.opsForStream().claim(
+                        STREAM_KEY, GROUP_NAME, CONSUMER_NAME, Duration.ofMillis(PEL_RETRY_BACKOFF_MS), ids);
+                if (claimed == null) {
+                    return;
+                }
+                for (MapRecord<String, Object, Object> record : claimed) {
+                    try {
+                        handleVoucherOrder(toOrder(record));
+                        stringRedisTemplate.opsForStream().acknowledge(STREAM_KEY, GROUP_NAME, record.getId());
+                    } catch (Exception e) {
+                        log.error("处理待确认订单异常:", e);
+                    }
+                }
+            } catch (Exception e) {
+                log.error("重试待确认订单失败:", e);
+            }
+        }
+
+        /**
+         * 毒消息处理：投递次数超过 {@link #MAX_DELIVERIES} 的消息复制到 stream.orders.dead（附失败原因）并 ACK，
+         * 不再无限重试刷日志；消息本身已被删除（XDEL）则直接 ACK。
+         */
+        private void evictPoisonMessages() {
+            PendingMessages pending = stringRedisTemplate.opsForStream()
+                    .pending(STREAM_KEY, GROUP_NAME, Range.unbounded(), 1000);
+            if (pending == null || pending.isEmpty()) {
+                return;
+            }
+            for (PendingMessage message : pending) {
+                if (message.getTotalDeliveryCount() < MAX_DELIVERIES) {
+                    continue;
+                }
+                String id = message.getIdAsString();
+                List<MapRecord<String, Object, Object>> records = stringRedisTemplate.opsForStream()
+                        .range(STREAM_KEY, Range.closed(id, id));
+                if (records == null || records.isEmpty()) {
+                    stringRedisTemplate.opsForStream().acknowledge(STREAM_KEY, GROUP_NAME, message.getId());
+                    continue;
+                }
+                MapRecord<String, Object, Object> record = records.get(0);
+                Map<Object, Object> dead = new LinkedHashMap<>(record.getValue());
+                dead.put("deadReason", "exceeded " + MAX_DELIVERIES + " deliveries");
+                dead.put("deadAt", LocalDateTime.now().toString());
+                stringRedisTemplate.opsForStream().add(RedisConstants.ORDER_DEAD_STREAM_KEY, dead);
+                stringRedisTemplate.opsForStream().acknowledge(STREAM_KEY, GROUP_NAME, record.getId());
+                log.error("订单消息处理失败超过 {} 次已转入死信 {}: 消息 id {}，内容 {}", MAX_DELIVERIES,
+                        RedisConstants.ORDER_DEAD_STREAM_KEY, id, dead);
             }
         }
 

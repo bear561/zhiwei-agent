@@ -29,6 +29,8 @@ public class RedisConstants {
     public static final String FOLLOW_KEY = "follows:";
     // 秒杀：订单消息流与用户级分布式锁
     public static final String ORDER_STREAM_KEY = "stream.orders";
+    // 订单消息死信流：投递次数超限的消息转存于此（XRANGE 可查），避免毒消息阻塞消费组
+    public static final String ORDER_DEAD_STREAM_KEY = "stream.orders.dead";
     public static final String LOCK_ORDER_KEY = "lock:order:";
     // 超时关单：ZSET score = 支付截止时间戳（ms），member = orderId；锁用于多实例下单轮扫描互斥
     public static final String ORDER_DELAY_KEY = "order:delay";
