@@ -13,6 +13,7 @@ import com.zhiwei.entity.User;
 import com.zhiwei.mapper.UserMapper;
 import com.zhiwei.service.IUserService;
 import com.zhiwei.utils.RedisConstants;
+import com.zhiwei.utils.SlidingWindowRateLimiter;
 import com.zhiwei.utils.RegexUtils;
 import com.zhiwei.utils.UserHolder;
 import jakarta.servlet.http.HttpSession;
@@ -41,6 +42,15 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
+    @Resource
+    private SlidingWindowRateLimiter rateLimiter;
+
+    /** 发码频率：同一手机号每分钟 1 条 */
+    private static final int CODE_LIMIT_PER_MINUTE = 1;
+    /** 登录失败锁定：2 分钟内错 5 次即拒绝继续尝试 */
+    private static final int LOGIN_FAIL_LIMIT = 5;
+    private static final int LOGIN_FAIL_WINDOW_SECONDS = 120;
+
     // 发送短信验证码（演示环境不接短信网关，验证码写 Redis，2 分钟有效）
     @Override
     public Result sendCode(String phone, HttpSession session) {
@@ -48,10 +58,14 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         if (RegexUtils.isPhoneInvalid(phone)) {
             return Result.fail("手机号格式错误");
         }
-        // 2.生成验证码并保存到 redis
+        // 2.发码限流：防刷短信/刷 Redis
+        if (!rateLimiter.tryAcquire(RedisConstants.LOGIN_CODE_LIMIT_KEY + phone, CODE_LIMIT_PER_MINUTE, 60)) {
+            return Result.fail("发送太频繁，请稍后再试");
+        }
+        // 3.生成验证码并保存到 redis
         String code = RandomUtil.randomNumbers(6);
         stringRedisTemplate.opsForValue().set(RedisConstants.LOGIN_CODE_KEY + phone, code, RedisConstants.LOGIN_CODE_TTL, TimeUnit.MINUTES);
-        // 3.发送短信（演示环境不真正发送；验证码不落日志）
+        // 4.发送短信（演示环境不真正发送；验证码不落日志）
         return Result.ok();
     }
 
@@ -62,11 +76,19 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         if (RegexUtils.isPhoneInvalid(loginForm.getPhone())) {
             return Result.fail("手机号格式错误");
         }
-        //  2.校验 redis 中的验证码
+        //  2.失败次数过多直接拒绝（防 6 位验证码被暴力枚举）
+        String failKey = RedisConstants.LOGIN_FAIL_KEY + loginForm.getPhone();
+        if (rateLimiter.count(failKey, LOGIN_FAIL_WINDOW_SECONDS) >= LOGIN_FAIL_LIMIT) {
+            return Result.fail("尝试次数过多，请稍后再试");
+        }
+        //  3.校验 redis 中的验证码（校验成功才消费，失败不消耗，避免误伤真实用户）
         String code = stringRedisTemplate.opsForValue().get(RedisConstants.LOGIN_CODE_KEY + loginForm.getPhone());
         if (code == null || !code.equals(loginForm.getCode())) {
+            rateLimiter.record(failKey, LOGIN_FAIL_WINDOW_SECONDS);
             return Result.fail("验证码错误");
         }
+        stringRedisTemplate.delete(RedisConstants.LOGIN_CODE_KEY + loginForm.getPhone());
+        rateLimiter.reset(failKey);
 
         //  3.查询用户，不存在则注册
         User user = lambdaQuery().eq(User::getPhone, loginForm.getPhone()).one();

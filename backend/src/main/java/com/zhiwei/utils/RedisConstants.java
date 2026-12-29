@@ -5,6 +5,10 @@ public class RedisConstants {
     public static final Long LOGIN_CODE_TTL = 2L;
     public static final String LOGIN_USER_KEY = "login:token:";
     public static final Long LOGIN_USER_TTL = 36000L;
+    // 登录防护（2026-12-29）：发码频率 / C 端与商家端登录失败次数（滑动窗口 ZSet）
+    public static final String LOGIN_CODE_LIMIT_KEY = "login:code:limit:";
+    public static final String LOGIN_FAIL_KEY = "login:fail:";
+    public static final String LOGIN_MERCHANT_FAIL_KEY = "login:fail:merchant:";
 
     public static final Long CACHE_NULL_TTL = 2L;
 
@@ -35,6 +39,11 @@ public class RedisConstants {
     // Agent 秒杀待确认提议键（Phase 3 确认门）：agent:confirm:<userId>:<voucherId>
     public static final String AGENT_CONFIRM_KEY = "agent:confirm:";
     public static final Long AGENT_CONFIRM_TTL = 5L;
+
+    // 秒杀活动时间窗（毫秒时间戳 "begin:end"），seckill.lua 读取后原子判断
+    public static final String SECKILL_WINDOW_KEY = "seckill:window:";
+    // 上传文件归属：upload:owner:<path> = u:<userId> | m:<shopId>，删除时校验
+    public static final String UPLOAD_OWNER_KEY = "upload:owner:";
 
     // Agent 路由决策日志（Phase 4，LIST，LPUSH+LTRIM 保留 200 条）
     public static final String AGENT_ROUTE_LOG_KEY = "agent:route:log";

@@ -11,6 +11,7 @@ import com.zhiwei.mapper.MerchantMapper;
 import com.zhiwei.service.IMerchantService;
 import com.zhiwei.utils.PasswordEncoder;
 import com.zhiwei.utils.RedisConstants;
+import com.zhiwei.utils.SlidingWindowRateLimiter;
 import jakarta.annotation.Resource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -32,15 +33,28 @@ public class MerchantServiceImpl extends ServiceImpl<MerchantMapper, Merchant> i
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
+    @Resource
+    private SlidingWindowRateLimiter rateLimiter;
+
+    /** 登录失败锁定：10 分钟内错 5 次即拒绝继续尝试 */
+    private static final int LOGIN_FAIL_LIMIT = 5;
+    private static final int LOGIN_FAIL_WINDOW_SECONDS = 600;
+
     @Override
     public Result login(String phone, String password) {
         if (StrUtil.isBlank(phone) || StrUtil.isBlank(password)) {
             return Result.fail("手机号和密码不能为空");
         }
+        String failKey = RedisConstants.LOGIN_MERCHANT_FAIL_KEY + phone;
+        if (rateLimiter.count(failKey, LOGIN_FAIL_WINDOW_SECONDS) >= LOGIN_FAIL_LIMIT) {
+            return Result.fail("尝试次数过多，请 10 分钟后再试");
+        }
         Merchant merchant = lambdaQuery().eq(Merchant::getPhone, phone).one();
         if (merchant == null || !PasswordEncoder.matches(merchant.getPassword(), password)) {
+            rateLimiter.record(failKey, LOGIN_FAIL_WINDOW_SECONDS);
             return Result.fail("手机号或密码错误");
         }
+        rateLimiter.reset(failKey);
         String token = UUID.randomUUID().toString(true);
         Map<String, Object> map = BeanUtil.beanToMap(merchant, new HashMap<>(),
                 CopyOptions.create().setIgnoreNullValue(true)
