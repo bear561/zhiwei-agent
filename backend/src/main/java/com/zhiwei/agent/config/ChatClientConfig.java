@@ -15,9 +15,15 @@ import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.tool.execution.ToolExecutionException;
+import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.NestedExceptionUtils;
+
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * 探店助手 ChatClient 装配：消息窗口记忆 + Redis 仓储 + 默认工具。
@@ -26,9 +32,28 @@ import org.springframework.context.annotation.Configuration;
  * @author xiongjie
  * @since 2026-11-30
  */
+@Slf4j
 @Configuration
 @EnableConfigurationProperties({AgentProperties.class, AgentGuardProperties.class})
 public class ChatClientConfig {
+
+    /**
+     * 工具异常隔离（2026-12-29）：工具抛出的异常默认会把原始异常文本回传给模型，可能把 SQL/表名/类名等
+     * 内部细节带进模型上下文再复述给用户。这里只回传通用文案并要求模型换种方式回答，细节只进日志。
+     */
+    @Bean
+    @Primary
+    public ToolExecutionExceptionProcessor toolExecutionExceptionProcessor() {
+        return new ToolExecutionExceptionProcessor() {
+            @Override
+            public String process(ToolExecutionException exception) {
+                Throwable cause = NestedExceptionUtils.getMostSpecificCause(exception);
+                String toolName = exception.getToolDefinition() == null ? "?" : exception.getToolDefinition().name();
+                log.warn("工具执行失败, tool={}: {}", toolName, cause.toString(), cause);
+                return "工具 " + toolName + " 调用失败，请稍后重试或换一种方式回答，不要向用户透露技术细节。";
+            }
+        };
+    }
 
     private static final String EXPLORER_SYSTEM_PROMPT = """
             你是"知味"，知味本地生活平台的智能探店助手，帮用户发现店铺、了解探店笔记、查询优惠券和签到。
