@@ -34,6 +34,7 @@ docker compose --profile app ps
 - 后端容器 env 覆盖：`SPRING_DATASOURCE_URL`（mysql:3306）、`SPRING_DATA_REDIS_HOST=redis`、`SPRING_DATA_REDIS_PORT=6379`、`SPRING_AI_VECTORSTORE_REDIS_URI=redis://redis:6379`、`ZHIWEI_UPLOAD_IMAGE_DIR=/data/imgs/`；`env_file: .env` 注入三个 Key。
 - 共享卷 `imgs-data`：backend 写 `/data/imgs/`，frontend/admin nginx 以 `/imgs/` alias 伺服；frontend 首启把镜像内 `/seed-imgs` 复制到卷（`.seeded` 标记）。
 - nginx：`/api/` → `http://backend:8081/`（`proxy_buffering off` + 300s 超时保证 SSE）；客户端上传上限 50m。
+- 容器日志落宿主机 `logs/`：`logs/backend/zhiwei.log`（logback 卷挂 `/app/logs`）、`logs/frontend|admin/{access,error}.log`（卷挂 `/var/log/nginx`，覆盖镜像 stdout 软链）、`logs/mysql/error.log`、`logs/redis/redis.log`（`REDIS_ARGS=--logfile`）；`docker logs` 仍可用，json-file 已加 10MB×5 轮转（`x-logging` 锚点）。
 
 ### 压测脚本
 
