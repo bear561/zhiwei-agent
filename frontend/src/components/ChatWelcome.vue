@@ -51,14 +51,14 @@ const scenarios = [
 
 <style scoped>
 .welcome {
-  --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif;
-  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
-  --ink: #1b2a24;
-  --paper: #edf1ea;
-  --card: #fbfcf8;
-  --red: #c8442a;
-  --jade: #2e6b58;
-  --mustard: #d39a2c;
+  --serif: var(--z-serif);
+  --sans: var(--z-sans);
+  --ink: var(--z-ink);
+  --paper: var(--z-paper);
+  --card: var(--z-card);
+  --red: var(--z-red);
+  --jade: var(--z-jade);
+  --mustard: var(--z-mustard);
   padding: 14px 2px 8px;
   color: var(--ink);
   font-family: var(--sans);

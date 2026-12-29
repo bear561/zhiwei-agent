@@ -110,6 +110,8 @@ agent.guard:
   daily-token-budget: 1000000
   router-timeout-seconds: 30
   stream-timeout-seconds: 120
+  router-failure-threshold: 3
+  router-open-seconds: 60
   usage-ttl-days: 30
 
 # 观测：演示环境公开 health/metrics（Actuator 端点不经 MVC 拦截器；本地演示用，生产应限制访问）

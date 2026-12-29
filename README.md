@@ -95,10 +95,11 @@ flowchart TB
 - **RAG 管线**：Shop→自然语言模板、Blog→TokenTextSplitter 切块、rules.md→规则文档；确定性 id 幂等重灌，并增量清理源数据已删除/切块变化的旧文档；客服专家仅检索 `docType == 'rule'`；知识库与工具实时数据冲突时以工具为准
 - **human-in-the-loop 资金门**：提议/确认分离 + GETDEL 原子消费 + 过期/重复拒绝 + Lua 一人一单二道防线，数据库以虚拟生成列唯一索引 `(user_id, voucher_id, active_flag)` 兜底一人一单（已取消订单不占名额）
 - **消息可靠投递**：订单消息 Stream 消费失败后 XCLAIM 重新认领重试，投递满 5 次转入死信流并 ACK，毒消息不再阻塞消费组；秒杀 Redis 键缺失时按数据库自愈
-- **LLM 护栏与成本**：Lua 滑动窗口按用户与全站限流，超限返回友好 SSE error；每日 token 预算（`agent.guard.daily-token-budget`）与 `max-tokens: 2048` 限制成本；会话级 Redis 锁防止同会话并发写乱记忆；SSE 流有事件间空闲超时，错误只回通用文案（异常细节只进日志）；工具异常只向模型回传通用文案；路由调用 usage 计入并累加，专家服务用 `.stream().chatResponse()` 捕获流式末块 usage（`stream-usage: true`），按用户累计 token；`GET /agent/usage` 可查本人用量
+- **LLM 护栏与成本**：Lua 滑动窗口按用户与全站限流，超限返回友好 SSE error；每日 token 预算（`agent.guard.daily-token-budget`）与 `max-tokens: 2048` 限制成本；会话级 Redis 锁防止同会话并发写乱记忆；SSE 流有事件间空闲超时，错误只回通用文案（异常细节只进日志）；工具异常只向模型回传通用文案；路由失败重试 1 次 + 连续失败熔断（冷却后回退探店专家）；整条对话失败/超时按消息长度估算 `failedTokens` 计入每日预算；流式 usage 按模型轮次快照累加（工具循环每轮都计入），路由调用用量另加；专家服务用 `.stream().chatResponse()` 捕获流式 usage（`stream-usage: true`），按用户累计 token；`GET /agent/usage` 可查本人用量
 - **可观测性**：`/actuator/health`、`/actuator/metrics`；自定义指标 `zhiwei.agent.chat.requests`、`zhiwei.agent.chat.duration`、`zhiwei.agent.rate_limited`、`zhiwei.agent.confirm{result}`；Logback 按天滚动 `logs/zhiwei.log`
 - **订单生命周期**：异步落库后投递 `order:delay` 延迟队列；定时任务按截止时间扫描，Redisson 锁 + ZREM 原子认领保证多实例不重复处理；取消时回补 DB/Redis 库存并解除一人一单限制；支付走状态 CAS 更新，与关单互斥
 - **模型解耦**：OpenAI 兼容接口，`LLM_BASE_URL` 一键换 DeepSeek 官方 / Kimi / 智谱等；embedding 独立配置
+- **前端体验细节**：`keep-alive` 保留首页/商户列表状态（从详情返回不重新加载）；Vant Lazyload 图片懒加载；Chat 组件颜色变量统一映射 `--z-*`；删除未实现的 `/me/edit` 路由与页面；管理端关闭 Element 按需样式注入（避免 CSS 双份）并补全危险色/成功/警告浅色变量
 
 ## 模型配置
 
@@ -168,7 +169,7 @@ docker compose --profile app up -d --build
 
 ### 自动化测试
 
-`mvn test`（需中间件容器启动，测试自清理数据）：**45 个用例，42 个通过、3 个按开关跳过**（真实 LLM 评测 `AgentEvalTest`、RAG 召回 `AgentRagEvalTest`、真实 embedding 增量 `IngestionIncrementalTest`；分别用 `RUN_AGENT_EVAL=true`、`RUN_RAG_EMBEDDING_TEST=true` 开启）。`frontend` 另有 Vitest 单元测试（`npm test`，10 个用例，纯函数 + SSE 状态）。GitHub Actions CI 以 MySQL/Redis 服务容器执行 `mvn verify`，前端执行 `npm test && npm run build`，管理端执行 `npm run build`。
+`mvn test`（需中间件容器启动，测试自清理数据）：**49 个用例，46 个通过、3 个按开关跳过**（真实 LLM 评测 `AgentEvalTest`、RAG 召回 `AgentRagEvalTest`、真实 embedding 增量 `IngestionIncrementalTest`；分别用 `RUN_AGENT_EVAL=true`、`RUN_RAG_EMBEDDING_TEST=true` 开启）。`frontend` 另有 Vitest 单元测试（`npm test`，10 个用例，纯函数 + SSE 状态）。GitHub Actions CI 以 MySQL/Redis 服务容器执行 `mvn verify`，前端执行 `npm test && npm run build`，管理端执行 `npm run build`。
 
 - 秒杀并发：60 线程抢 10 库存 → 恰 10 成功、0 超卖、Redis/DB 库存归 0、DB 10 单、每人一单
 - 确认门：未提议/过期拒绝、GETDEL 一次性消费、重复点击拒绝、重提后仍被 Lua 一人一单拦截
@@ -280,6 +281,7 @@ ZhiWei/
 - [x] 升级（2026-12-29）：安全修复（异步请求 ThreadLocal 身份残留、食帖 XSS）/ 课程残留清理 / Agent 调用链可视化 / 订单支付与超时关单 / 30 条 AgentEval / Flyway + CI
 - [x] 已知边界加固（2026-12-29）：登录防护、秒杀时间窗 + Redis 键自愈、图片删除归属、订单消息死信、一人一单唯一索引、RAG 增量灌库、工具异常隔离
 - [x] 第三轮加固（2026-12-29）：LLM 超时/回退/全站限流/每日预算、SSE 错误脱敏、提示注入约束、CI 修复、GEO 启动种子 + 初始化脚本、RAG 管理权限、路由历史与异步、RAG 召回评测、Redis 键 TTL、前端 SSE 失败提示/错误态/分页竞态/CSP/a11y/Vitest
+- [x] 收尾（2026-12-29）：AI 可靠性与成本（路由重试 + 熔断、失败调用估算入账、多轮工具 token 累加）；前端 keep-alive、图片懒加载、token 统一、移除 `/me/edit`、管理端主题变量修正
 - [ ] 可选：RAG 检索参数对比评测、管理端订单导出
 
 > 注：Spring Boot 3.5 OSS 支持已 EOL，展示项目可接受；未来路径 Boot 4 + Spring AI 2.x。

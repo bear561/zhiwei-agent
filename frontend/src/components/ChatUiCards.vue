@@ -52,12 +52,12 @@ function goShop(id) {
 
 <style scoped>
 .ui-cards {
-  --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif;
-  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
-  --ink: #1b2a24;
-  --card: #fbfcf8;
-  --red: #c8442a;
-  --jade: #2e6b58;
+  --serif: var(--z-serif);
+  --sans: var(--z-sans);
+  --ink: var(--z-ink);
+  --card: var(--z-card);
+  --red: var(--z-red);
+  --jade: var(--z-jade);
   margin-top: 8px;
   display: flex;
   flex-direction: column;

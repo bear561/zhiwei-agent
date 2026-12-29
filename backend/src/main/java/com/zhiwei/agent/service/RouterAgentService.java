@@ -138,4 +138,11 @@ public class RouterAgentService {
     private RouteDecision fallback() {
         return new RouteDecision(RouteDecision.AgentType.EXPLORER, "路由解析失败，兜底探店专家");
     }
+
+    /**
+     * 是否属于路由兜底结果（模型调用异常/输出无法解析/空输出）
+     */
+    public static boolean isFallback(RouteDecision decision) {
+        return decision == null || "路由解析失败，兜底探店专家".equals(decision.reason());
+    }
 }

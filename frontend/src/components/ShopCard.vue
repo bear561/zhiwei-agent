@@ -1,7 +1,7 @@
 <template>
   <div class="card shop-card" role="link" tabindex="0" @click="$router.push(`/shop/${shop.id}`)"
     @keydown.enter.self="$router.push(`/shop/${shop.id}`)">
-    <van-image :src="firstImg" fit="cover" width="88" height="88" radius="7" class="shop-thumb" />
+    <van-image :src="firstImg" fit="cover" width="88" height="88" radius="7" class="shop-thumb" lazy-load />
     <div class="shop-info">
       <div class="shop-name">{{ shop.name }}</div>
       <div class="row">

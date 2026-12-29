@@ -8,7 +8,6 @@ const routes = [
   { path: '/blog/:id', component: () => import('@/views/BlogDetailView.vue') },
   { path: '/blog/edit', component: () => import('@/views/BlogEditView.vue'), meta: { requiresAuth: true } },
   { path: '/me', component: () => import('@/views/InfoView.vue'), meta: { requiresAuth: true, tab: true } },
-  { path: '/me/edit', component: () => import('@/views/InfoEditView.vue'), meta: { requiresAuth: true } },
   { path: '/orders', component: () => import('@/views/OrdersView.vue'), meta: { requiresAuth: true } },
   { path: '/user/:id', component: () => import('@/views/OtherInfoView.vue'), meta: { requiresAuth: true } },
   { path: '/chat', component: () => import('@/views/ChatView.vue'), meta: { requiresAuth: true, tab: true } },

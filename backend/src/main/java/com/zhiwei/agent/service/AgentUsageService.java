@@ -28,6 +28,8 @@ public class AgentUsageService {
     private static final String F_PROMPT = "promptTokens";
     private static final String F_COMPLETION = "completionTokens";
     private static final String F_TOTAL = "totalTokens";
+    private static final String F_FAILED_REQUESTS = "failedRequests";
+    private static final String F_FAILED_TOKENS = "failedTokens";
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;
@@ -79,7 +81,31 @@ public class AgentUsageService {
      * 今日全站已消耗 token（prompt + completion）
      */
     public long globalTokensToday() {
-        return toLong(stringRedisTemplate.opsForHash().get(globalKeyToday(), F_TOTAL));
+        var global = stringRedisTemplate.opsForHash().entries(globalKeyToday());
+        return toLong(global.get(F_TOTAL)) + toLong(global.get(F_FAILED_TOKENS));
+    }
+
+    /**
+     * 失败/超时的模型调用（没有 provider usage）：按消息长度估算一个保守 token 数计入请求数与预算，
+     * 避免反复失败/超时的请求绕过每日额度。只影响账本与预算，不影响用户可见的 token 口径（单独记 failedTokens）。
+     */
+    public void recordFailure(Long userId, long estimatedTokens) {
+        if (userId == null) {
+            return;
+        }
+        long estimate = Math.max(1L, estimatedTokens);
+        String userKey = RedisConstants.AGENT_USAGE_KEY + userId;
+        var hash = stringRedisTemplate.opsForHash();
+        hash.increment(userKey, F_REQUESTS, 1L);
+        hash.increment(userKey, F_FAILED_REQUESTS, 1L);
+        hash.increment(userKey, F_FAILED_TOKENS, estimate);
+        stringRedisTemplate.expire(userKey, properties.getUsageTtlDays(), TimeUnit.DAYS);
+
+        String globalKey = globalKeyToday();
+        hash.increment(globalKey, F_REQUESTS, 1L);
+        hash.increment(globalKey, F_FAILED_REQUESTS, 1L);
+        hash.increment(globalKey, F_FAILED_TOKENS, estimate);
+        stringRedisTemplate.expire(globalKey, 2, TimeUnit.DAYS);
     }
 
     private String globalKeyToday() {
@@ -97,6 +123,8 @@ public class AgentUsageService {
         result.put(F_PROMPT, toLong(entries.get(F_PROMPT)));
         result.put(F_COMPLETION, toLong(entries.get(F_COMPLETION)));
         result.put(F_TOTAL, toLong(entries.get(F_TOTAL)));
+        result.put(F_FAILED_REQUESTS, toLong(entries.get(F_FAILED_REQUESTS)));
+        result.put(F_FAILED_TOKENS, toLong(entries.get(F_FAILED_TOKENS)));
         return result;
     }
 

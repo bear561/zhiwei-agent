@@ -23,8 +23,25 @@
   --el-color-primary-dark-2: #a2361f;
   --el-color-success: var(--z-jade);
   --el-color-warning: var(--z-mustard);
-  --el-color-danger: var(--z-red);
-  --el-color-error: var(--z-red);
+  /* 危险色与主色（朱砂）区分：用更深的酒红，避免"删除"和"主操作"看着一样 */
+  --el-color-danger: #8a3a3a;
+  --el-color-error: #8a3a3a;
+  --el-color-danger-light-3: #a86b6b;
+  --el-color-danger-light-5: #c39a9a;
+  --el-color-danger-light-7: #dfc6c6;
+  --el-color-danger-light-8: #ecdcdc;
+  --el-color-danger-light-9: #f7eded;
+  --el-color-danger-dark-2: #6e2e2e;
+  --el-color-success-light-3: #5b8e7d;
+  --el-color-success-light-5: #84ab9d;
+  --el-color-success-light-7: #b0cbc1;
+  --el-color-success-light-8: #c6dad3;
+  --el-color-success-light-9: #dceae5;
+  --el-color-warning-light-3: #e0b65c;
+  --el-color-warning-light-5: #e9c983;
+  --el-color-warning-light-7: #f1ddb1;
+  --el-color-warning-light-8: #f5e6c8;
+  --el-color-warning-light-9: #faf1e2;
 
   --el-text-color-primary: var(--z-ink);
   --el-text-color-regular: rgba(27, 42, 36, 0.76);
@@ -127,7 +144,7 @@ body .el-form--label-top .el-form-item__label { margin-bottom: 4px; line-height:
 body .el-input__wrapper,
 body .el-select__wrapper {
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--el-fill-color-blank);
   box-shadow: 0 0 0 1px var(--z-line) inset;
 }
 body .el-input__wrapper:hover,
@@ -138,12 +155,14 @@ body .el-input__inner { color: var(--z-ink); }
 body .el-input__inner::placeholder { color: rgba(27, 42, 36, 0.36); }
 body .el-textarea__inner {
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--el-fill-color-blank);
   box-shadow: 0 0 0 1px var(--z-line) inset;
   font-family: inherit;
   color: var(--z-ink);
 }
 body .el-textarea__inner:focus { box-shadow: 0 0 0 1px var(--z-red) inset; }
+body .el-input__wrapper.is-disabled,
+body .el-select__wrapper.is-disabled { background: var(--el-disabled-bg-color, #f5f7fa); }
 
 body .el-table {
   --el-table-border-color: var(--z-line-soft);

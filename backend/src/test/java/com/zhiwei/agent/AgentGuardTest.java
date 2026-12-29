@@ -157,6 +157,18 @@ class AgentGuardTest {
     }
 
     @Test
+    void failedCalls_areCountedIntoBudgetEstimate() {
+        long globalBefore = usageService.globalTokensToday();
+        stringRedisTemplate.delete(RedisConstants.AGENT_USAGE_KEY + SINK_USER);
+        usageService.recordFailure(SINK_USER, 250);
+        Map<String, Long> data = usageService.getUsage(SINK_USER);
+        assertEquals(1L, data.get("requests"));
+        assertEquals(1L, data.get("failedRequests"));
+        assertEquals(250L, data.get("failedTokens"));
+        assertEquals(globalBefore + 250, usageService.globalTokensToday(), "失败估算 token 应计入每日预算");
+    }
+
+    @Test
     void busyConversation_isRejectedBeforeCallingLlm() {
         long user = 9_500_005L;
         String cid = user + ":busy";

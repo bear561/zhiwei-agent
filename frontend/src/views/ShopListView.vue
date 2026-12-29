@@ -23,6 +23,8 @@ import { useRoute } from 'vue-router'
 import { shopTypes, shopsByType, shopsByName } from '@/api/shop'
 import ShopCard from '@/components/ShopCard.vue'
 
+defineOptions({ name: 'ShopListView' })
+
 const route = useRoute()
 // 老前端固定坐标（杭州），走 GEO 5km 查询
 const X = 120.149993, Y = 30.334229

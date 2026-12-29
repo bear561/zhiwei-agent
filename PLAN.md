@@ -332,6 +332,15 @@ spring.ai:
 | 前端（子代理） | SSE 静默关闭提示"连接中断，请重试"、用户停止不报错；http.js 中文错误映射；列表失败错误态+重试；ShopListView 分页竞态；删除评论区占位与收藏/评论死按钮；编辑按钮轻提示；CSP；允许缩放；卡片键盘可达；Vitest 10 用例（DOMPurify target 属性修复） |
 | 尚未做（明确） | LLM-as-judge 回答质量评测、多模型横评（需多模型 Key）；对话摘要压缩/长期偏好记忆；ESLint/类型检查/浏览器 E2E 自动接入 CI；商家密码 MD5、Actuator 公开、上传仅 Content-Type、端口 0.0.0.0；评论区/收藏/资料编辑等业务范围 |
 
+## 2026-12-29 收尾（AI 可靠性与成本 + 前端细节）
+
+- **路由重试与熔断**：`RouterCircuitBreaker`（`router-failure-threshold` 默认 3、`router-open-seconds` 默认 60）：解析失败/模型异常时重试 1 次，连续失败达到阈值后冷却期内直接回退探店专家（跳过 LLM 路由），冷却后半开放行探测、成功复位；仅本实例内存状态。探针实测当前模型流式 usage：同一轮多个 chunk 重复同一组值，工具循环每轮换新值（三组 2497/23 + 5031/64 + 7600/97），`result=null` 的尾随分块重复历史 usage；`UsageSink` 改为"快照变化即新轮次"累加、`ChatStreamSupport` 过滤 result=null 分块。浏览器实测“帮我签到”调用链 Token 由修复前 7024/134 变为 **14829/529**。
+- **失败成本估算**：整条对话失败/超时按消息长度估算 `failedTokens`（300 + 2×字符数，封顶 4000）记入用户与全局账本（新增 `failedRequests`/`failedTokens` 字段，`getUsage` 返回，每日预算读取总消耗 + 失败估算）；`/agent/usage` 口径更新。路由失败重试的失败调用成本未单独估算（实现边界）。
+- **锁 TTL**：10 分钟 > `spring.mvc.async.request-timeout` 5 分钟，正常不会提前过期；已加注释说明。
+- **前端**：`App.vue` 对首页/商户列表开启 keep-alive（`defineOptions` 命名，浏览器 DOM 标记验证返回不重载）；`main.js` 注册 Vant Lazyload、`BlogCard`/`ShopCard` 图片懒加载；ChatWelcome/ChatView/ChatUiCards 颜色变量映射 `--z-*`；删除 `/me/edit` 路由与 `InfoEditView.vue`（未知路径回首页）；管理端 `ElementPlusResolver({ importStyle: false })` 去重、危险色改用独立酒红、补 success/warning/danger 浅色变量、禁用输入框背景用 Element 变量。
+- **验证**：`mvn test` **49 用例：46 通过、0 失败、3 开关跳过**；`frontend npm test` **10/10**；frontend/admin build 通过；浏览器实测 keep-alive（首页 7 卡 DOM 标记保留、无“加载中”）、`/me/edit` → `/`、AI 多轮 token 累计、页面加载正常；后端镜像已重建重启。
+- **仍未做**：图片文件未压缩/转 WebP；ESLint、类型检查、浏览器 E2E 未接入 CI；多模型对比、LLM-as-judge 回答质量评测、对话摘要/偏好记忆；多实例共享熔断器/消费名 `c1`、商家密码 MD5、Actuator 公开、上传仅 Content-Type、compose 端口 `0.0.0.0`、镜像 tag 未锁。
+
 ## 可选加分项（时间富余再做）
 
 1. Actuator + Spring AI Micrometer 观测；token 用量按用户记 Redis hash `agent:usage:<userId>`（成本意识）。

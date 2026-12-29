@@ -5,7 +5,8 @@ import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import { fileURLToPath, URL } from 'node:url'
 
 export default defineConfig({
-  plugins: [vue(), Components({ resolvers: [ElementPlusResolver()] })],
+  // 已全量引入 element-plus/dist/index.css，关闭组件按需样式注入，避免 CSS 双份加载
+  plugins: [vue(), Components({ resolvers: [ElementPlusResolver({ importStyle: false })] })],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) }
   },

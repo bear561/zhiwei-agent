@@ -23,7 +23,8 @@ final class ChatStreamSupport {
         UsageSink usageSink = toolContext != null && toolContext.get("usageSink") instanceof UsageSink sink
                 ? sink : null;
         return responses.mapNotNull(response -> {
-            if (usageSink != null && response.getMetadata() != null) {
+            // 只统计 result 非空的分块：结果结束后还有 result=null 的尾随分块会重复历史 usage（探针实测）
+            if (usageSink != null && response.getMetadata() != null && response.getResult() != null) {
                 usageSink.capture(response.getMetadata().getUsage());
             }
             if (response.getResult() == null || response.getResult().getOutput() == null) {

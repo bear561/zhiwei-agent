@@ -33,4 +33,10 @@ public class AgentGuardProperties {
 
     /** SSE 流两次事件之间的空闲超时（秒） */
     private int streamTimeoutSeconds = 120;
+
+    /** 路由连续失败（含解析失败/异常/超时）多少次后打开熔断器 */
+    private int routerFailureThreshold = 3;
+
+    /** 路由熔断后多少秒内直接回退探店专家（跳过 LLM 路由） */
+    private int routerOpenSeconds = 60;
 }

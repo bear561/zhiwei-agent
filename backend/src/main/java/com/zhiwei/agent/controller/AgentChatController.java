@@ -17,6 +17,7 @@ import com.zhiwei.agent.service.AgentUsageService;
 import com.zhiwei.agent.service.ExplorerAgentService;
 import com.zhiwei.agent.service.OrderAgentService;
 import com.zhiwei.agent.service.RouterAgentService;
+import com.zhiwei.agent.service.RouterCircuitBreaker;
 import com.zhiwei.agent.service.ServiceAgentService;
 import com.zhiwei.dto.Result;
 import com.zhiwei.utils.UserHolder;
@@ -79,6 +80,9 @@ public class AgentChatController {
 
     @Resource
     private RouterAgentService routerAgentService;
+
+    @Resource
+    private RouterCircuitBreaker routerCircuitBreaker;
 
     @Resource
     private AgentDispatcher agentDispatcher;
@@ -161,12 +165,30 @@ public class AgentChatController {
             List<Message> history = sessionService.recentHistory(userId, conversationId, ROUTE_HISTORY_MESSAGES);
             result = Mono.fromCallable(() -> {
                         long routeStart = System.currentTimeMillis();
-                        RouteDecision decision = routerAgentService.route(request.getMessage(), history, usageSink);
-                        return new RouteResult(decision, System.currentTimeMillis() - routeStart);
+                        if (!routerCircuitBreaker.allow()) {
+                            // 熔断打开：直接回退只读专家，不再消耗一次路由 LLM 调用
+                            log.warn("路由熔断中，回退探店专家, conversationId={}", conversationId);
+                            return new RouteResult(new RouteDecision(RouteDecision.AgentType.EXPLORER,
+                                    "路由熔断中，回退探店专家"), 0L);
+                        }
+                        RouteDecision first = routerAgentService.route(request.getMessage(), history, usageSink);
+                        if (!RouterAgentService.isFallback(first)) {
+                            routerCircuitBreaker.recordSuccess();
+                            return new RouteResult(first, System.currentTimeMillis() - routeStart);
+                        }
+                        // 模型异常/输出无法解析时重试一次；仍失败则记录一次熔断失败并回退
+                        RouteDecision second = routerAgentService.route(request.getMessage(), history, usageSink);
+                        if (!RouterAgentService.isFallback(second)) {
+                            routerCircuitBreaker.recordSuccess();
+                        } else {
+                            routerCircuitBreaker.recordFailure();
+                        }
+                        return new RouteResult(second, System.currentTimeMillis() - routeStart);
                     })
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(Duration.ofSeconds(guardProperties.getRouterTimeoutSeconds()))
                     .onErrorResume(e -> {
+                        routerCircuitBreaker.recordFailure();
                         if (e instanceof TimeoutException) {
                             log.warn("路由超时（{}s），兜底探店专家, conversationId={}",
                                     guardProperties.getRouterTimeoutSeconds(), conversationId);
@@ -262,6 +284,13 @@ public class AgentChatController {
                 // 事件之间的空闲超时：模型长时间无响应时主动结束，不让连接无限挂起
                 .timeout(Duration.ofSeconds(guardProperties.getStreamTimeoutSeconds()))
                 .onErrorResume(e -> {
+                    // 失败/超时的模型调用（没有 provider usage）：按消息长度估算一个保守 token 数计入预算
+                    try {
+                        long estimate = Math.min(4000L, 300L + message.length() * 2L);
+                        usageService.recordFailure(userId, estimate);
+                    } catch (Exception recordError) {
+                        log.warn("失败调用用量记录失败, userId={}: {}", userId, recordError.getMessage());
+                    }
                     if (e instanceof TimeoutException) {
                         log.warn("Agent 流空闲超时（{}s）, conversationId={}",
                                 guardProperties.getStreamTimeoutSeconds(), conversationId);

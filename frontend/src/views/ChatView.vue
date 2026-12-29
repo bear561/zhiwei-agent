@@ -347,14 +347,14 @@ onBeforeUnmount(() => controller?.abort())
 /* 视觉系统：食帖与点菜单 —— 青瓷纸面 / 松墨 / 朱砂印 / 竹青 / 姜黄 */
 .chat-page,
 .drawer {
-  --serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif;
-  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
-  --ink: #1b2a24;
-  --paper: #edf1ea;
-  --card: #fbfcf8;
-  --red: #c8442a;
-  --jade: #2e6b58;
-  --mustard: #d39a2c;
+  --serif: var(--z-serif);
+  --sans: var(--z-sans);
+  --ink: var(--z-ink);
+  --paper: var(--z-paper);
+  --card: var(--z-card);
+  --red: var(--z-red);
+  --jade: var(--z-jade);
+  --mustard: var(--z-mustard);
 }
 
 .chat-page {

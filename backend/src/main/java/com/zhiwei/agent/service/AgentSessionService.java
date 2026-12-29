@@ -40,7 +40,11 @@ public class AgentSessionService {
     private static final DateTimeFormatter LAST_ACTIVE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     /** 客户端会话 id 只允许字母数字与 _ -，最长 64：它最终会成为 Redis key 的一部分 */
     private static final Pattern CLIENT_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
-    /** 会话并发锁：同一会话同时只允许一条生成中的流，TTL 兜底防止异常未释放 */
+    /**
+     * 会话并发锁：同一会话同时只允许一条生成中的流，TTL 兜底防止异常未释放。
+     * TTL（10 分钟）必须大于 spring.mvc.async.request-timeout（5 分钟）+ 收尾余量：流最长 5 分钟会被 MVC 结束，
+     * 正常不会出现"请求仍活着但锁先过期"的窗口。
+     */
     private static final Duration CONV_LOCK_TTL = Duration.ofMinutes(10);
     private static final DefaultRedisScript<Long> UNLOCK_SCRIPT = new DefaultRedisScript<>(
             "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",

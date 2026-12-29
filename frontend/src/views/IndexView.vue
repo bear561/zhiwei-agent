@@ -42,6 +42,8 @@ import { shopTypes } from '@/api/shop'
 import { hotBlogs, likeBlog } from '@/api/blog'
 import BlogCard from '@/components/BlogCard.vue'
 
+defineOptions({ name: 'IndexView' })
+
 const router = useRouter()
 const kw = ref('')
 const types = ref([])
