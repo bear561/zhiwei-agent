@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-知味 Agent（zhiwei-agent）：黑马点评 Redis 学习项目的 AI Agent 化改造，求职简历展示项目。monorepo 结构：`backend/`（Spring Boot 3.5 / Java 21 / `com.zhiwei`）、`frontend/`（Vue3 + Vite + Vant4 移动 H5 SPA）、`admin/`（Vue3 + Element Plus 商家管理端桌面 SPA）平级；compose / PLAN / .env 在根目录。
+知味 Agent（zhiwei-agent）：面向本地生活场景的 AI Agent 平台（Spring AI + Redis），求职简历展示项目。monorepo 结构：`backend/`（Spring Boot 3.5 / Java 21 / `com.zhiwei`）、`frontend/`（Vue3 + Vite + Vant4 移动 H5 SPA）、`admin/`（Vue3 + Element Plus 商家管理端桌面 SPA）平级；compose / PLAN / .env 在根目录。
 
 **根目录 `PLAN.md` 是权威路线图与决策记录**（Phase 0–5 全部完成：底座 → 探店助手 → RAG → 客服+确认门 → 多 Agent 路由 → 商家管理端）。做相应改动前先读 PLAN.md 对应 Phase，其中的变更记录取代旧决策。写入端点 `POST/PUT /shop`、`POST /voucher`、`POST /voucher/seckill` 已移出 C 端白名单，由 AdminAuthInterceptor 做商家鉴权（Phase 5）。
 
@@ -114,5 +114,5 @@ resources：`seckill.lua` / `unlock.lua`、`mapper/VoucherMapper.xml`（namespac
 - **PowerShell 5.1 写文件禁用 `Set-Content -Encoding utf8`**（带 BOM 会致 javac 失败）；批量改写用 `[System.IO.File]::WriteAllText` + `UTF8Encoding($false)`。
 - **本机机器级 `JAVA_HOME` 值带字面引号**（`"D:\JDK21"`），git-bash 下 mvn 脚本 cd 失败；临时覆盖 `JAVA_HOME='D:\JDK21' mvn ...`，根治需管理员执行 `[Environment]::SetEnvironmentVariable('JAVA_HOME','D:\JDK21','Machine')`。
 - 后端启动需 `LLM_API_KEY` 与 `DB_PASSWORD`（yaml 无默认值，缺失即启动失败）；两者可从根目录 `.env` 取值，但**必须 `export` 后再起 java**（`VAR=值 && java` 写法变量不进子进程环境，症状是启动正常但 DB 全部 Access denied）。
-- 原项目 `D:\backend_study\redis-learn\hm-dianping` 只读对照，不再改动；两后端不可同时运行（同占 8081），数据已隔离（3307/zhiwei、6380）。
+- 后端端口 8081 独占（勿与其他服务冲突）；数据隔离在 3307/zhiwei、6380。
 - `.gitattributes` 为 `* text=auto`（LF 入库），不要手改工作区换行符。

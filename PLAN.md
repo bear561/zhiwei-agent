@@ -1,37 +1,35 @@
-# 知味 Agent（zhiwei-agent）—— 黑马点评 AI Agent 化改造计划
+# 知味 Agent（zhiwei-agent）—— 多 Agent 本地生活平台实施计划
 
-> **会话交接说明（2026-11-29 二次更新）**：源码已拷贝到 `D:\projects\ZhiWei`（连同原 .git，待按 Phase 0 重建）。本轮会话已完成现状审计与方案设计，**Phase 0 范围扩大**（见下方变更记录），尚未开始实施。
-> 关键源路径：
-> - 原项目（只读对照，不再改动）：`D:\backend_study\redis-learn\hm-dianping`（.git 完好，HEAD=0a4fb3e）
-> - 老前端静态页（仅作视觉参考 + imgs 种子图来源）：`D:\backend_study\redis-learn\nginx-1.18.0\nginx-1.18.0\html\hmdp`
-> - nginx：**彻底移出计划**（前端改 Vite SPA，dev 代理替代 nginx rewrite）
-> - 模型 Key：用户已有 DeepSeek（聊天）与阿里 DashScope（embedding）的 Key，走环境变量 `LLM_API_KEY` / `DASHSCOPE_API_KEY`
-> - 环境（已核实）：Windows 11 + PowerShell；Java 21.0.4 / Maven 3.9.11 / git 2.46.2 / Docker 29.6.1 / Node 24.19.0；宿主 MySQL/Redis 服务已停止，3306/6379/3307/6380 空闲
+> **启动说明（2026-11-29）**：项目位于 `D:\projects\ZhiWei`，已完成现状审计与方案设计，**Phase 0 范围扩大**（见下方变更记录）。
+> 关键约定：
+> - 前端：**不使用 nginx**（Vite SPA，dev 代理替代 rewrite；生产由 nginx 容器伺服）
+> - 模型 Key：聊天模型与阿里 DashScope（embedding）的 Key 走环境变量 `LLM_API_KEY` / `DASHSCOPE_API_KEY`
+> - 环境：Windows 11 + PowerShell；Java 21.0.4 / Maven 3.9.11 / git 2.46.2 / Docker 29.6.1 / Node 24.19.0；宿主 MySQL/Redis 服务已停止，3306/6379/3307/6380 空闲
 
 > 项目定名：**知味 Agent**，仓库/英文名 `zhiwei-agent`。"知味"= 懂美食 + RAG 知识库双关。
 > 简历标题建议："知味 —— 基于 Spring AI + Redis 的多 Agent 本地生活平台"。
-> **Java 包名 `com.hmdp` → `com.zhiwei`**（主类 ZhiWeiApplication、测试类 ZhiWeiApplicationTests），品牌名体现在 README、前端标题、Swagger 文档标题与仓库命名上。
-> **开发目录：`D:\projects\ZhiWei`**——删拷贝带来的 .git/.idea/target，全新 `git init -b main`，首提交即完整基线（含课程未提交的签到/GEO/Feed 改动）；原项目保持原样作对照参考。
+> **Java 包名统一为 `com.zhiwei`**（主类 ZhiWeiApplication、测试类 ZhiWeiApplicationTests），品牌名体现在 README、前端标题、Swagger 文档标题与仓库命名上。
+> **开发目录：`D:\projects\ZhiWei`**——清理历史 .git/.idea/target，全新 `git init -b main`，首提交即完整基线（含签到/GEO/Feed 等完整业务功能）；仓库独立维护。
 
 ## Phase 0 范围变更记录（2026-11-29，用户确认，取代下文冲突的旧决策）
 
 | 项 | 旧决策 | 新决策 |
 |---|---|---|
-| 包名 | 保持 com.hmdp | **com.zhiwei**（主类/测试类/pom 坐标同步） |
-| 中间件 | 与原项目共用 MySQL hmdp / Redis 6379，Phase 2 才换 redis-stack | **Phase 0 即 Docker 部署**：MySQL8@3307（新库 **zhiwei**，hmdp.sql 自动初始化）+ redis-stack@6380（Insight 8001），与原项目错开共存 |
-| 前端 | 复制老静态页 + 新增 chat.html | **Vue3 + Vite + Vant 4 移动 H5 全量 SPA 重建**（frontend/），复刻全部核心页 + /chat 骨架；老 imgs/ 种子图复制到 public/imgs |
+| 包名 | 沿用旧包名 | **com.zhiwei**（主类/测试类/pom 坐标同步） |
+| 中间件 | 宿主 MySQL / Redis 6379，Phase 2 才换 redis-stack | **Phase 0 即 Docker 部署**：MySQL8@3307（新库 **zhiwei**，初始化脚本自动建表）+ redis-stack@6380（Insight 8001），与宿主中间件错开 |
+| 前端 | 复制旧静态页 + 新增 chat.html | **Vue3 + Vite + Vant 4 移动 H5 全量 SPA 重建**（frontend/），复刻全部核心页 + /chat 骨架；静态种子图复制到 public/imgs |
 | nginx | 改 root + 关 SSE 缓冲 | **不再使用**；dev 走 Vite proxy /api→8081 |
-| DB 密码 | 环境变量占位（可带默认值） | `${DB_PASSWORD}` **无默认值**；compose 读 .env（gitignore），App 用用户级环境变量；新库设新密码（原密码已泄露进 gitee 历史，顺势轮换） |
+| DB 密码 | 环境变量占位（可带默认值） | `${DB_PASSWORD}` **无默认值**；compose 读 .env（gitignore），App 用用户级环境变量；新库设新密码（旧密码曾暴露在旧仓库历史，顺势轮换） |
 | Spring AI BOM | Phase 1 引入 | **Phase 0 引入 dependencyManagement**（1.1.8，零运行时足迹），starter 仍 Phase 1 |
 | 执行范围 | — | 本次只做 Phase 0（0A 仓库/包名/Docker → 0B 升级/修复 → 0C 前端），11 个提交 C1–C11 |
-| 仓库结构 | 后端在根目录、前端 frontend/ 子目录 | **monorepo 分目录**（用户确认）：`backend/`（pom+src+课程 README）与 `frontend/` 平级；compose/PLAN/.env 在根；上传目录外置 yaml `zhiwei.upload.image-dir`；**mvn 命令在 backend/ 下执行**（或 `mvn -f backend/pom.xml`） |
-| 游客浏览 | 课程原设计：笔记详情需登录 | **浏览公开、动作需登录**：MvcConfig 白名单加 `/blog/*`（仅单段 /blog/{id}）与 `/blog/likes/*`；前端 /blog/:id 去守卫，游客点关注/点赞引导登录。他人主页/我的/发布/聊天仍需登录 |
+| 仓库结构 | 后端在根目录、前端 frontend/ 子目录 | **monorepo 分目录**（用户确认）：`backend/`（pom + src + 后端说明文档）与 `frontend/` 平级；compose/PLAN/.env 在根；上传目录外置 yaml `zhiwei.upload.image-dir`；**mvn 命令在 backend/ 下执行**（或 `mvn -f backend/pom.xml`） |
+| 游客浏览 | 旧设计：笔记详情需登录 | **浏览公开、动作需登录**：MvcConfig 白名单加 `/blog/*`（仅单段 /blog/{id}）与 `/blog/likes/*`；前端 /blog/:id 去守卫，游客点关注/点赞引导登录。他人主页/我的/发布/聊天仍需登录 |
 
-**管理端现状**：本项目目前**只有 C 端（用户端），没有商家/管理端**。后端虽有 `POST/PUT /shop`、`POST /voucher/seckill` 等写入端点，但都在拦截器白名单里（无鉴权，课程演示用），也没有任何管理界面。已确认列入路线图作为**可选 Phase 5**（C 端 + AI 四阶段完成后做，见下文）。
+**管理端现状**：本项目目前**只有 C 端（用户端），没有商家/管理端**。后端虽有 `POST/PUT /shop`、`POST /voucher/seckill` 等写入端点，但都在拦截器白名单里（无鉴权，历史遗留），也没有任何管理界面。已确认列入路线图作为**可选 Phase 5**（C 端 + AI 四阶段完成后做，见下文）。
 
 ## Context
 
-现有 hm-dianping 是黑马点评 Redis 学习项目（Boot 3.2.12 / Java 21 / MyBatis-Plus / Lettuce / Redisson），已完成短信登录、商户缓存、GEO、秒杀（Lua + Stream 异步下单）、Feed 流、签到等课程章节（最后一批改动未提交）。目标：改造成**求职简历展示项目**——保留高并发业务底座，叠加 Spring AI Agent 层，分四个阶段实现：智能探店助手（Tool Calling）→ RAG 点评知识库 → 智能客服 → 多 Agent 路由协作。
+改造前基座是一个成熟的本地生活业务后端（Boot 3.2.12 / Java 21 / MyBatis-Plus / Lettuce / Redisson），已具备短信登录、商户缓存、GEO、秒杀（Lua + Stream 异步下单）、Feed 流、签到等能力。目标：升级为**求职简历展示项目**——保留高并发业务底座，叠加 Spring AI Agent 层，分四个阶段实现：智能探店助手（Tool Calling）→ RAG 点评知识库 → 智能客服 → 多 Agent 路由协作。
 
 **已确认的决策**：
 
@@ -79,8 +77,8 @@ agent/
 
 | 段 | 提交 | 内容 |
 |---|---|---|
-| 0A | C1 `基线：点评业务完整功能` | 原样代码（含课程签到/GEO/Feed 改动）+ PLAN.md + 新 .gitignore/.gitattributes，不含任何修改 |
-| 0A | C2 `refactor: 包名 com.hmdp→com.zhiwei，更名 zhiwei-agent` | git mv 目录 + BOM 安全全量替换 + pom 坐标（版本升级不在此） |
+| 0A | C1 `基线：点评业务完整功能` | 基线代码（含签到/GEO/Feed 完整功能）+ PLAN.md + 新 .gitignore/.gitattributes，不含任何修改 |
+| 0A | C2 `refactor: 包名统一为 com.zhiwei，更名 zhiwei-agent` | git mv 目录 + BOM 安全全量替换 + pom 坐标（版本升级不在此） |
 | 0A | C3 `build: Docker 中间件` | docker-compose.yml + .env.example |
 | 0A | C4 `fix: 配置适配 Docker` | application.yaml + RedissonConfig |
 | 0B | C5 `build: 升级依赖矩阵` | 仅 pom 版本（失败 revert 此提交即整体回退） |
@@ -93,12 +91,12 @@ agent/
 
 ### 0A 要点
 
-- **仓库重建**：`.git` 先改名 `.git.bak`（原项目 .git 已核完好，双保险），删 .idea/target；`git init -b main`；`.gitattributes` 用 `* text=auto`（首次 add 即 LF 入库，71 个 CRLF 噪音文件差异永不进新历史，不手改工作区）；.gitignore 追加 `logs/`、`*.log`、`.env`、`.env.*`、`.git.bak/`、`node_modules/`、`dist/`；基线提交后删 .git.bak；不配 remote。
-- **包名重命名**：git mv `com/hmdp`→`com/zhiwei`（main+test）、主类→ZhiWeiApplication、测试类→ZhiWeiApplicationTests；PowerShell `[System.IO.File]::ReadAllText/WriteAllText + UTF8Encoding($false)` 对已跟踪的 *.java/*.xml/*.yaml/pom.xml 全量替换 `com.hmdp`→`com.zhiwei`、`HmDianPingApplication`→`ZhiWeiApplication`（**禁用 Set-Content -Encoding utf8，BOM 会致 javac 失败**）。联动点：pom groupId/artifactId/name、yaml `type-aliases-package` 与 `logging.level`、`VoucherMapper.xml` namespace/resultType、主类 `@MapperScan`。门禁：`git grep "com\.hmdp" -- src pom.xml` 零命中 + `mvn clean package -DskipTests`。
-- **Docker**（compose 见下）：hmdp.sql 无建库语句，挂 `/docker-entrypoint-initdb.d` 靠 `MYSQL_DATABASE=zhiwei` 建库；初始化脚本**仅空卷首启执行**，重灌 = `down -v`（慎用）；redis-stack 是超集（Lua/GEO/Stream/Bitmap/Redisson 照跑），Phase 2 RAG 直接复用零迁移。
-- **密码**：`.env`（gitignore，提供 .env.example）供 compose 读取；App 进程不读 .env，用用户级环境变量 `[Environment]::SetEnvironmentVariable('DB_PASSWORD','<新密码>','User')`（重开终端/IDE 生效）；新库设新密码（原密码已进 gitee 历史，顺势轮换）。
+- **仓库重建**：`.git` 先改名 `.git.bak` 备份，删 .idea/target；`git init -b main`；`.gitattributes` 用 `* text=auto`（首次 add 即 LF 入库，71 个 CRLF 噪音文件差异永不进新历史，不手改工作区）；.gitignore 追加 `logs/`、`*.log`、`.env`、`.env.*`、`.git.bak/`、`node_modules/`、`dist/`；基线提交后删 .git.bak；不配 remote。
+- **包名统一**：git mv 原包路径→`com/zhiwei`（main+test）、主类→ZhiWeiApplication、测试类→ZhiWeiApplicationTests；PowerShell `[System.IO.File]::ReadAllText/WriteAllText + UTF8Encoding($false)` 对已跟踪的 *.java/*.xml/*.yaml/pom.xml 全量替换旧包名与旧主类名（**禁用 Set-Content -Encoding utf8，BOM 会致 javac 失败**）。联动点：pom groupId/artifactId/name、yaml `type-aliases-package` 与 `logging.level`、`VoucherMapper.xml` namespace/resultType、主类 `@MapperScan`。门禁：`git grep 旧包名 -- src pom.xml` 零命中 + `mvn clean package -DskipTests`。
+- **Docker**（compose 见下）：初始化脚本无建库语句，挂 `/docker-entrypoint-initdb.d` 靠 `MYSQL_DATABASE=zhiwei` 建库；初始化脚本**仅空卷首启执行**，重灌 = `down -v`（慎用）；redis-stack 是超集（Lua/GEO/Stream/Bitmap/Redisson 照跑），Phase 2 RAG 直接复用零迁移。
+- **密码**：`.env`（gitignore，提供 .env.example）供 compose 读取；App 进程不读 .env，用用户级环境变量 `[Environment]::SetEnvironmentVariable('DB_PASSWORD','<新密码>','User')`（重开终端/IDE 生效）；新库设新密码（旧密码曾暴露在旧仓库历史，顺势轮换）。
 - **过渡建组**：C8 自动化之前，启动前先手工 `docker exec zhiwei-redis redis-cli XGROUP CREATE stream.orders g1 '$' MKSTREAM`——否则 NOGROUP 异常进 handlePendingList（内层 catch 不 break）**死循环刷错误**。
-- 两后端不可同时运行（同 8081）；数据已隔离（3307/zhiwei、6380），原项目随时可对照。
+- 后端端口 8081 独占（勿与其他服务冲突）；数据隔离在 3307/zhiwei、6380。
 
 ```yaml
 # docker-compose.yml（项目根）
@@ -149,8 +147,8 @@ volumes:
 - **栈**：vue ^3.5 / vue-router ^4（createWebHistory）/ vite ^7 / **vant ^4.9** / axios ^1 / Pinia ^3（仅 user store）。Vant 按需引入（unplugin-vue-components + @vant/auto-import-resolver）；**函数式组件坑位**：main.js 手动 `import 'vant/es/toast/style'; import 'vant/es/dialog/style';`。品牌橙 `--van-primary-color: #ff6633`。适配主方案：Vant 默认 px（375 基准）+ `#app { max-width: 540px; margin: 0 auto; }` 桌面窄屏居中、真机全宽，零 postcss 依赖。
 - **路由**：`/login`、`/`（分类宫格+热门笔记流+点赞）、`/shop/list`（query type,name；GEO 固定 x=120.149993 y=30.334229；触底翻页）、`/shop/:id`（轮播+券列表分→元+秒杀按钮）、`/blog/:id`（点赞 top5+关注；评论区静态骨架——后端空壳）、`/blog/edit`🔒（van-uploader+商户搜索弹层+发布）、`/me`🔒（笔记/关注双 tab，关注走 lastId/offset ScrollResult；签到卡；退出）、`/me/edit`🔒（**后端无保存 API → 表单骨架**）、`/user/:id`（他人主页+共同关注）、`/chat`🔒（手机对话骨架，Phase 1 实现，tabbar"消息"指向它）。🔒=requiresAuth 守卫。**不做密码登录页**（后端从未实现密码校验，登录 bug 修复后必失败）。
 - **契约**：axios `baseURL:'/api'`、timeout 10000、**每请求**读 sessionStorage["token"] 放 `authorization` 头（无 Bearer）、`success===false` → reject(errorMsg)、401 → 清 token 跳 /login；Vite proxy `/api`→`http://127.0.0.1:8081` rewrite 去前缀（等价老 nginx rewrite），dev port 5173。
-- **上传衔接**：落盘 `public/imgs/blogs/{d1}/{d2}/` → 接口返回 `/blogs/...` → SPA 拼 `/imgs`+data → Vite 从 public 伺服，与种子笔记路径一致。**删除图片修老 bug**：`/upload/blog/delete?name=` 传**原始返回 data**（老前端传 `/imgs`+data 双重路径静默失败）。`vite build` 只构建时拷 public，运行期上传不进 dist——Phase 0 仅 dev 验证，生产伺服方案后续定。
-- **种子图**：老 `html\hmdp\imgs` 整体复制到 `frontend/public/imgs`（blogs/0..15、icons/、add.png 等）+ favicon.ico。
+- **上传衔接**：落盘 `public/imgs/blogs/{d1}/{d2}/` → 接口返回 `/blogs/...` → SPA 拼 `/imgs`+data → Vite 从 public 伺服，与种子笔记路径一致。**删除图片修正历史缺陷**：`/upload/blog/delete?name=` 传**原始返回 data**（旧前端传 `/imgs`+data 双重路径导致静默失败）。`vite build` 只构建时拷 public，运行期上传不进 dist——Phase 0 仅 dev 验证，生产伺服方案后续定。
+- **种子图**：历史静态资源 `imgs` 整体复制到 `frontend/public/imgs`（blogs/0..15、icons/、add.png 等）+ favicon.ico。
 
 ### Phase 0 验证（段末逐项）
 
@@ -259,7 +257,7 @@ spring.ai:
 
 ## Phase 5 — 商家管理端（可选，已确认列入路线图，C 端 + AI 四阶段完成后做）
 
-> **实施状态（2026-12-10）**：✅ 已完成并验证——独立桌面 SPA `admin/`（Vue3 + Element Plus，5174）；商家表 tb_merchant（种子 13900000001/zhiwei123 绑定 shop 1，迁移脚本 db/phase5-admin.sql，hmdp.sql 已同步供新环境）；独立登录态 login:merchant:<token>（密码 salt@md5）+ AdminAuthInterceptor；写入端点 POST/PUT /shop、POST /voucher、POST /voucher/seckill 移出 C 端白名单改商家鉴权（C 端只读 /shop/*、/shop/of/**、/voucher/list/** 不受影响，回归通过）；管理端本店店铺维护/券发放（shopId 强制）/订单列表/按日统计（Redis hash 埋点在 createVoucherOrder）。实测坑：管道灌迁移 SQL 须 `mysql --default-character-set=utf8mb4` 否则中文乱码；admin vite 配置别漏 `@` 别名。
+> **实施状态（2026-12-10）**：✅ 已完成并验证——独立桌面 SPA `admin/`（Vue3 + Element Plus，5174）；商家表 tb_merchant（种子 13900000001/zhiwei123 绑定 shop 1，迁移脚本 db/phase5-admin.sql，初始化脚本已同步供新环境）；独立登录态 login:merchant:<token>（密码 salt@md5）+ AdminAuthInterceptor；写入端点 POST/PUT /shop、POST /voucher、POST /voucher/seckill 移出 C 端白名单改商家鉴权（C 端只读 /shop/*、/shop/of/**、/voucher/list/** 不受影响，回归通过）；管理端本店店铺维护/券发放（shopId 强制）/订单列表/按日统计（Redis hash 埋点在 createVoucherOrder）。实测坑：管道灌迁移 SQL 须 `mysql --default-character-set=utf8mb4` 否则中文乱码；admin vite 配置别漏 `@` 别名。
 
 - **形态**：独立桌面 SPA（Vue3 + Element Plus，与 C 端 Vant 移动栈分离），商户/平台运营视角。
 - **鉴权**：商家角色体系（tb_user 加 role 字段或独立商家表 + 商家登录）；`POST/PUT /shop`、`POST /voucher/seckill` 等写入端点**移出 MvcConfig 白名单**，改角色拦截器校验；C 端读接口不受影响。
@@ -320,7 +318,7 @@ spring.ai:
 | SSE 被代理缓冲 / axios 不支持流 | dev 期 Vite proxy 直通；生产 nginx 需 proxy_buffering off；前端 fetch 流式读取 |
 | 换 embedding 模型使索引失效 | 一索引一模型，换则重灌 |
 | LLM 触发资金操作 | 铁律 2：提议/确认分离 + GETDEL + 归属校验 |
-| 明文 DB 密码已进原 gitee 历史 | 新库新密码 + ${DB_PASSWORD} 无默认值 + .env gitignore |
+| 旧库明文 DB 密码曾进入旧仓库历史 | 新库新密码 + ${DB_PASSWORD} 无默认值 + .env gitignore |
 | 包名重命名漏改 / PS 5.1 BOM 致 javac 失败 | 引用点穷举清单 + git grep 零命中门禁；UTF8Encoding($false) 替换脚本 |
 | 0A 启动 NOGROUP 死循环（handlePendingList 内层 catch 不 break） | 过渡手工 XGROUP CREATE；C8 自动建组根治 |
 
