@@ -1,5 +1,5 @@
 # 运行时镜像：依赖宿主机构建好的 jar（mvn clean package -DskipTests）
-FROM eclipse-temurin:21-jre-jammy
+FROM eclipse-temurin:21-jre
 
 WORKDIR /app
 ENV TZ=Asia/Shanghai \

@@ -29,7 +29,8 @@ services:
       retries: 30
 
   redis:
-    image: redis/redis-stack:7.4.0
+    # 本地镜像为 Redis 7.4.x；镜像源可拉取后建议锁定到具体版本（如 redis/redis-stack:7.4.x）
+    image: redis/redis-stack:latest
     container_name: zhiwei-redis
     restart: unless-stopped
     logging: *default-logging

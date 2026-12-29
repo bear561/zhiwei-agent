@@ -299,12 +299,12 @@ spring.ai:
 | `c5f89ec` feat | **Agent 调用链可视化** | `TracingToolCallback` 包装全部 `@Tool` 工具（`ChatClientConfig` 改用 `defaultToolCallbacks`），记录每次工具调用的名称/参数摘要/耗时/结果到 `TraceSink`；Controller 流结束汇总模型、路由/首字/总延迟与 token，SSE `trace` 事件下发并随助手记忆持久化（`MemoryEntry.trace`），前端气泡可展开；工具方法零改动 |
 | `1c50419` feat | **订单支付与超时关单闭环** | 落库后 ZADD `order:delay`（score=支付截止）；`OrderTimeoutTask` 每秒扫描，Redisson 锁 + ZREM 原子认领保证多实例不重复取消，取消时回补 DB/Redis 库存并 SREM 一人一单集合（可重新抢购）；`POST /voucher-order/pay/{id}` 状态 CAS 与关单互斥；C 端新增「我的订单」页；`proposeSeckill` 增加一人一单预检；`OrderLifecycleTest` |
 | `fe90b65` test | **AgentEval 扩充到 30 条** | 路由 16 / 探店工具命中 5（经 `TraceSink` 断言工具名）/ 规则 RAG 4 / 订单安全门 5（含"直接下单"注入与 IDOR 泄漏检测）；每条独立会话、记录延迟，报告含准确率与 p95 |
-| `1ca2edc` build | **Flyway + CI + 部署加固** | `hmdp.sql` → `db/migration/V1__init_schema.sql`（已有库 baseline）；GitHub Actions 用 MySQL/Redis 服务容器跑 `mvn verify`；nginx 加 gzip/长缓存/安全头、`/api` 改 Docker DNS 动态解析；镜像锁版本、后端 `HEALTHCHECK`；`*.sh` 强制 LF |
+| `1ca2edc` build | **Flyway + CI + 部署加固** | `hmdp.sql` → `db/migration/V1__init_schema.sql`（已有库 baseline）；GitHub Actions 用 MySQL/Redis 服务容器跑 `mvn verify`；nginx 加 gzip/长缓存/安全头、`/api` 改 Docker DNS 动态解析；后端 `HEALTHCHECK`；`*.sh` 强制 LF。镜像 tag 曾尝试锁定到具体版本，但本机镜像源拉不到（403/繁忙），已改回 `eclipse-temurin:21-jre` / `nginx:alpine` / `redis-stack:latest`，能拉取后再锁 |
 | 文档 | README / CLAUDE.md / 风险审计同步 | 修正"写入端点改商家鉴权"（实为不可达，已删除）、"CacheClient 逻辑过期已启用"（实为未接入）等口径 |
 
 **已知边界（本次未做，面试口径见 docs/interview/02-risk-audit.md）**：秒杀入口不校验时间窗（发券侧/前端负责）；`seckill.lua` 对库存键缺失会报 Lua 错误且无从 DB 重建库存键的入口；PEL 毒消息会死循环刷日志；订单表缺 `(user_id, voucher_id)` 唯一索引；图片删除无归属校验；验证码未一次性消费、发码/商家登录无限流；工具异常文本会回传给模型；RAG 灌库不删旧文档；compose 端口默认绑 0.0.0.0。
 
-**升级后需手动验证**：`docker compose up -d` → 后端首次启动观察 Flyway 日志（已有数据卷应出现 baseline）→ `mvn test`（期望 24 通过 + 1 跳过）→ `RUN_AGENT_EVAL=true` 跑 30 条评测并重跑 `POST /agent/rag/ingest`（rules.md 已变更）→ `docker compose --profile app up -d --build` 验证镜像 tag（`redis-stack:7.4.0` / `nginx:1.27-alpine` / `temurin:21-jre-jammy`）可拉取。
+**升级后验证结果（2026-12-29 本机实测）**：`docker compose up -d` 正常，现有库 Flyway baseline 为版本 1、未重复建表；`mvn test` 25 个用例 24 通过 + 1 跳过（AgentEval）；RAG 重灌 25 文档；真实 LLM 评测 **30/30**（路由 16/16、探店工具 5/5、规则 RAG 4/4、订单安全门 5/5，平均 1.7s / p95 5.4s）；`/agent/chat` SSE 冒烟收到 route/message/trace/done，调用链记录到 `signIn`、`signCount` 两次工具调用与 token 用量；`REDIS_ARGS=--logfile` 不影响 RediSearch 模块加载（`MODULE LIST` 含 search/ReJSON/bf/timeseries）。
 
 ## 可选加分项（时间富余再做）
 

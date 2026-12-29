@@ -30,7 +30,7 @@ docker compose --profile app ps
 ```
 
 - 默认 `docker compose up -d` 仍只起 MySQL/Redis；`profile app` 追加 `backend`(8081)、`frontend`(8080→80)、`admin`(8082→80)。
-- 镜像为**宿主预构建产物 + 轻量运行时**（`eclipse-temurin:21-jre-jammy` / `nginx:1.27-alpine`，redis-stack 锁定 `7.4.0`），不在容器内跑 Maven/npm；改代码后需重跑脚本或手动 `mvn package` + `npm run build`。后端镜像带 `HEALTHCHECK`（bash `/dev/tcp` 探测 8081），frontend/admin 以 `condition: service_healthy` 等待后端。
+- 镜像为**宿主预构建产物 + 轻量运行时**（`eclipse-temurin:21-jre` / `nginx:alpine` / `redis/redis-stack:latest`，本机镜像源拉不到更细的 tag，能拉取后建议锁定具体版本），不在容器内跑 Maven/npm；改代码后需重跑脚本或手动 `mvn package` + `npm run build`。后端镜像带 `HEALTHCHECK`（bash `/dev/tcp` 探测 8081），frontend/admin 以 `condition: service_healthy` 等待后端。
 - 后端容器 env 覆盖：`SPRING_DATASOURCE_URL`（mysql:3306）、`SPRING_DATA_REDIS_HOST=redis`、`SPRING_DATA_REDIS_PORT=6379`、`SPRING_AI_VECTORSTORE_REDIS_URI=redis://redis:6379`、`ZHIWEI_UPLOAD_IMAGE_DIR=/data/imgs/`、`LOG_LEVEL=INFO`（本地默认 debug）；`env_file: .env` 注入三个 Key。
 - 共享卷 `imgs-data`：backend 写 `/data/imgs/`，frontend/admin nginx 以 `/imgs/` alias 伺服；frontend 首启把镜像内 `/seed-imgs` 复制到卷（`.seeded` 标记）。
 - nginx：`/api/` → `backend:8081`（`resolver 127.0.0.11` 动态解析，后端容器重建不 502；`proxy_buffering off` + 300s 超时保证 SSE）；gzip 压缩静态资源（不含 `text/event-stream`）；`/assets/` 长缓存 immutable、`index.html` no-cache；安全头在 `security-headers.conf`（nginx `add_header` 不跨 location 继承，各 location 须 include）；客户端上传上限 50m。
