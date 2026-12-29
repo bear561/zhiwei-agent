@@ -30,10 +30,12 @@
     </div>
 
     <div class="sec-title">TA 的食帖</div>
-    <van-list v-model:loading="loading" :finished="finished" finished-text="没有更多了" @load="loadBlogs">
+    <van-list v-model:loading="loading" :finished="finished" :finished-text="loadError ? '' : '没有更多了'"
+      @load="loadBlogs">
       <BlogCard v-for="b in blogs" :key="b.id" :blog="b" @like="onLike" />
     </van-list>
-    <van-empty v-if="finished && blogs.length === 0" description="TA 还没发过食帖" />
+    <van-empty v-if="loadError" description="加载失败，点击重试" class="load-error" @click="retryBlogs" />
+    <van-empty v-else-if="finished && blogs.length === 0" description="TA 还没发过食帖" />
   </div>
 </template>
 
@@ -58,6 +60,7 @@ const common = ref([])
 const blogs = ref([])
 const loading = ref(false)
 const finished = ref(false)
+const loadError = ref(false)
 let current = 1
 const isSelf = computed(() => String(store.profile?.id) === id)
 
@@ -71,13 +74,25 @@ onMounted(async () => {
   }
 })
 
+function retryBlogs() {
+  blogs.value = []
+  current = 1
+  finished.value = false
+  loadError.value = false
+  loading.value = true
+  loadBlogs()
+}
+
 async function loadBlogs() {
   try {
     const list = (await userBlogs(id, current)).data || []
     blogs.value.push(...list)
     current++
     if (list.length === 0) finished.value = true
-  } catch (e) { finished.value = true } finally { loading.value = false }
+  } catch (e) {
+    loadError.value = true
+    finished.value = true
+  } finally { loading.value = false }
 }
 
 async function onFollow() {
@@ -129,4 +144,5 @@ async function onLike(blog) {
   font-size: 12px;
   color: var(--z-ink-60);
 }
+.load-error { cursor: pointer; }
 </style>

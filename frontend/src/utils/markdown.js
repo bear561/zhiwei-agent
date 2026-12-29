@@ -22,7 +22,8 @@ export function renderMarkdown(text) {
   if (!text) return ''
   const cached = renderCache.get(text)
   if (cached !== undefined) return cached
-  const html = DOMPurify.sanitize(md.render(String(text)))
+  // DOMPurify 3.5+ 默认会剥掉 target 属性；链接已固定带 rel="noopener noreferrer"，显式放行 target
+  const html = DOMPurify.sanitize(md.render(String(text)), { ADD_ATTR: ['target'] })
   if (renderCache.size >= RENDER_CACHE_MAX) {
     // 简单淘汰：删最早插入的一条
     renderCache.delete(renderCache.keys().next().value)

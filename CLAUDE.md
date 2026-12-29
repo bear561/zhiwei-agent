@@ -46,7 +46,7 @@ docker compose --profile app ps
 ```powershell
 mvn clean package -DskipTests
 mvn spring-boot:run                  # 端口 8081；Swagger: /swagger-ui.html
-mvn test                             # 集成测试，需 MySQL/Redis 容器已启动（38 个通过 + AgentEval 默认跳过）
+mvn test                             # 集成测试，需 MySQL/Redis 容器已启动（42 个通过 + 3 个开关跳过）
 mvn test "-Dtest=ZhiWeiApplicationTests#test"   # 单个测试；PowerShell 下 -D 参数必须加引号
 ```
 
@@ -58,7 +58,7 @@ npm run dev      # 5173；/api 代理到 127.0.0.1:8081 并 rewrite 去前缀（
 npm run build
 ```
 
-前端无 lint / 测试框架配置（CI 只跑 build）。管理端同构：`cd admin; npm install; npm run dev`（5174）/ `npm run build`。CI：`.github/workflows/ci.yml`——backend 用 MySQL/Redis 服务容器跑 `mvn verify`（Key 用占位值，`ZHIWEI_UPLOAD_IMAGE_DIR` 指向构建目录），frontend/admin 跑 `npm ci && npm run build`。
+前端无 lint / 类型检查（未配 ESLint/tsc）；有 Vitest 单元测试（`npm test`，jsdom + 10 个用例：markdown 清洗/formatPrice/streamChat 状态），CI 会跑 `npm test && npm run build`。管理端同构：`cd admin; npm install; npm run dev`（5174）/ `npm run build`（CI 只跑 build）。CI：`.github/workflows/ci.yml`——backend 用 MySQL/Redis 服务容器跑 `mvn verify`（Key 用占位值，`ZHIWEI_UPLOAD_IMAGE_DIR` 指向构建目录），frontend 跑 `npm ci && npm test && npm run build`，admin 跑 `npm ci && npm run build`；Node 24。真实 LLM/embedding 相关测试默认跳过，CI 不调用外部模型。
 
 ## 架构
 
@@ -70,7 +70,8 @@ npm run build
 
 **登录防护**（`utils/SlidingWindowRateLimiter`，复用 `rate_limit.lua`）：验证码校验成功后删除（一次性消费，错误尝试不消耗真实验证码）；发码每手机号 1 次/分钟（`login:code:limit:*`）；C 端登录失败 5 次/2 分钟锁定（`login:fail:*`），商家登录失败 5 次/10 分钟锁定（`login:fail:merchant:*`）。
 
-**Redis 用法全景**（键常量集中在 `utils/RedisConstants.java`，勿散写字面量）：商户缓存 `cache:shop:`（cache-aside + 空值缓存；`CacheClient` 提供逻辑过期/互斥重建实现，**未接入主路径**，文档不要说成已启用）、GEO `shop:geo:<typeId>`、签到 Bitmap `sign:`、Feed `feed:`、点赞 ZSet `blog:liked:`、秒杀库存 `seckill:stock:<voucherId>` + 时间窗 `seckill:window:<voucherId>`（"begin:end" 毫秒，Lua 原子判断）+ 一人一单 Set `seckill:order:<voucherId>`、订单消息流 `stream.orders` + 死信流 `stream.orders.dead`、超时关单 ZSet `order:delay`（score=支付截止时间戳）、上传归属 `upload:owner:<path>`（u:<userId> / m:<shopId>，7 天）、RAG 已入库文档 id 集合 `agent:rag:doc:ids`、登录防护计数（见上）、全局 ID `RedisIdWorker`、分布式锁 Redisson。
+**Redis 用法全景**（键常量集中在 `utils/RedisConstants.java`，勿散写字面量）：商户缓存 `cache:shop:`（cache-aside + 空值缓存；`CacheClient` 提供逻辑过期/互斥重建实现，**未接入主路径**，文档不要说成已启用）、GEO `shop:geo:<typeId>`、签到 Bitmap `sign:`、Feed `feed:`、点赞 ZSet `blog:liked:`、秒杀库存 `seckill:stock:<voucherId>` + 时间窗 `seckill:window:<voucherId>`（"begin:end" 毫秒，Lua 原子判断）+ 一人一单 Set `seckill:order:<voucherId>`、订单消息流 `stream.orders` + 死信流 `stream.orders.dead`、超时关单 ZSet `order:delay`（score=支付截止时间戳）、上传归属 `upload:owner:<path>`（u:<userId> / m:<shopId>，7 天）、RAG 已入库文档 id 集合 `agent:rag:doc:ids`、登录防护计数（见上）、全站/用户限流 `agent:rate:global` / `agent:rate:<userId>`、全局每日用量 `agent:usage:global:<yyyyMMdd>`、会话锁 `agent:conv:lock:<conversationId>`、RAG 锁/检索限流 `agent:rag:lock` / `agent:rag:rate:<userId>`、全局 ID `RedisIdWorker`、分布式锁 Redisson。
+**键生命周期**：死信流 7 天、路由日志 7 天（且只记 `messageLength` 不存原文）、Feed 30 天、一人一单集合在活动结束 +1 天过期（`seckill.lua` 里 PEXPIREAT）；`GEO` 索引在启动时由 `GeoDataInitializer` 按 `tb_shop` 坐标幂等重建（`down -v` 后无需手工灌）；演示数据初始化见 `scripts/init-demo.ps1`（登录 + RAG 灌库，PowerShell 脚本存为 UTF-8 BOM 以避免 PS 5.1 解析中文出错）。
 
 **秒杀异步下单链路**（`VoucherOrderServiceImpl`，资金路径改动须谨慎）：
 1. `seckillVoucher(voucherId, userId)`：生成 orderId → `seckill.lua` 原子判时间窗/库存/一人一单 + 预扣 + XADD `stream.orders` → 立即返回 orderId；Lua 返回 5/6（时间窗或库存键缺失）时按 `tb_seckill_voucher` 自愈一次再重试，券不存在直接拒绝。
@@ -99,8 +100,8 @@ resources：`seckill.lua` / `rate_limit.lua`、`mapper/VoucherMapper.xml`（name
 - **AI 对话（/chat）**：欢迎页场景卡 `ChatWelcome.vue`（预设问题走智能路由，手动专家在抽屉）；消息 Markdown 渲染用 `utils/markdown.js`（markdown-it + DOMPurify，带渲染缓存）；SSE `ui` 事件经 `UiSink`（ToolContext 可变 holder，同 `ProposalSink`）回传店铺/订单卡片 `ChatUiCards.vue`；SSE `trace` 事件为调用链（模型/路由/首字/总延迟/token/工具调用列表），气泡下可展开，历史回放同 `/messages` 的 `trace` 字段；历史会话走 `/agent/conversations` 摘要 + `/agent/conversations/{id}/messages`，会话 id 存 localStorage。
 - **调用链（后端）**：`ChatClientConfig` 用 `TracingToolCallback.wrap(...)` 注册全部 `@Tool` 对象（`defaultToolCallbacks`），包装层把每次工具调用的名称/参数摘要/耗时/结果写入 ToolContext 里的 `TraceSink`；新增工具对象只需加入 `wrap(...)` 列表，工具方法本身无需埋点。
 - **记忆条目的展示标注**：`route/ui/trace` 只挂在 `RedisChatMemoryRepository.MemoryEntry` 上，Spring AI 的 `Message` 不携带它们；每轮 `saveAll` 会用 Message 重写整个 LIST，必须先按助手消息顺序与文本合并已有条目的标注再写回（2026-12-29 修复，`AgentSessionServiceTest.annotationsOfEarlierRounds_surviveLaterSaves` 回归）。新增类似的展示字段时要同步合并，否则下一轮会把前面所有轮次的标注抹掉。
-- **AI 护栏与观测（2026-12-23）**：`AgentRateLimiter` Lua 滑动窗（`agent:rate:<userId>`，`agent.guard.*`，默认 10 次/60s），超限返回 SSE `error`；专家服务经 `ChatStreamSupport` 改用 `.stream().chatResponse()` 捕获末块 usage（yaml `stream-usage: true`）→ `AgentUsageService` 记 `agent:usage:<userId>` Hash，`GET /agent/usage` 自查；Actuator `health,metrics` + Micrometer 指标 `zhiwei.agent.chat.requests/chat.duration/rate_limited/confirm{result}`。注意 Actuator 端点不经 MVC 拦截器，本地演示公开。
-- **测试**：`mvn test` 共 39 个 @Test（38 个通过 + `AgentEvalTest` 默认跳过；需 MySQL/Redis 容器启动，测试自清理数据；`InterceptorThreadLocalTest` / `ToolErrorIsolationTest` / `JacksonLongIdTest` 为纯单元测试不依赖容器；`IngestionIncrementalTest` 会调用 DashScope embedding）。`AgentEvalTest` 为 30 条用例的表驱动评测（路由 16 / 探店工具 5 / 规则 RAG 4 / 订单安全门 5），`RUN_AGENT_EVAL=true mvn "-Dtest=AgentEvalTest" test` 运行（需真实 Key 且 rules.md 已灌库），报告 `backend/target/agent-eval-report.txt` 含每条延迟与 p95。
+- **AI 护栏与观测（2026-12-23 起，2026-12-29 加固）**：`AgentRateLimiter` Lua 滑动窗按用户限流（`agent:rate:<userId>`，默认 10 次/60s）+ 全站限流（`agent:rate:global`，默认 300 次/60s）+ 每日 token 预算（`agent.guard.daily-token-budget`，默认 100 万，读 `agent:usage:global:<yyyyMMdd>`）；`max-tokens: 2048`；`AgentChatController` 的 auto 路由在 `boundedElastic` 上异步执行，带路由超时（`agent.guard.router-timeout-seconds` 默认 30s）与失败/超时回退探店专家、参考最近 6 条历史；SSE 流有事件间空闲超时（`stream-timeout-seconds` 默认 120s）；同会话并发用 `agent:conv:lock:<conversationId>`（SET NX + token 比对释放）串行；错误事件只发通用文案，异常细节只进日志；确认门成功且带本人 `conversationId` 时把结果写回会话记忆；RAG 管理接口（`/agent/rag/ingest`、`/search`）只允许 `agent.rag.admin-user-ids` 白名单（默认演示账号 1013,1014，可用 `RAG_ADMIN_USER_IDS` 覆盖），search 按用户限流（10 次/分钟）、topK≤20，ingest 用 `agent:rag:lock` 互斥；专家服务经 `ChatStreamSupport` 用 `.stream().chatResponse()` 捕获末块 usage（`stream-usage: true`），路由 usage 也累加进来；`GET /agent/usage` 自查；Actuator `health,metrics` + Micrometer 指标 `zhiwei.agent.chat.requests/chat.duration/rate_limited/confirm{result}`。注意 Actuator 端点不经 MVC 拦截器，本地演示公开。
+- **测试**：`mvn test` 共 45 个 @Test（42 个通过 + 3 个按开关跳过：`AgentEvalTest` / `AgentRagEvalTest` 需 `RUN_AGENT_EVAL=true`，`IngestionIncrementalTest` 需 `RUN_RAG_EMBEDDING_TEST=true`；需 MySQL/Redis 容器启动，测试自清理数据；`InterceptorThreadLocalTest` / `ToolErrorIsolationTest` / `JacksonLongIdTest` 为纯单元测试不依赖容器）。`AgentEvalTest` 为 30 条用例的表驱动评测（路由 16 / 探店工具 5 / 规则 RAG 4 / 订单安全门 5），报告 `backend/target/agent-eval-report.txt` 含每条延迟与 p95；`AgentRagEvalTest` 为 10 条查询的 RAG 召回评测（topK=4 关键词命中，报告 `backend/target/agent-rag-eval-report.txt`；需先灌库）。前端 Vitest 在 `frontend` 下 `npm test`（10 用例）。
 - 图片：`public/imgs` 种子图与运行期上传落盘同目录，Vite dev 直接伺服；生产由 nginx 以共享卷 `/imgs/` alias 伺服（见 Docker 全栈部署）。
 
 ### Spring AI 改造铁律（Phase 1 起，详见 PLAN.md）

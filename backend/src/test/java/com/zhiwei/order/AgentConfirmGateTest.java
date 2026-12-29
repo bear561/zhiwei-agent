@@ -2,7 +2,9 @@ package com.zhiwei.order;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.zhiwei.agent.controller.AgentOrderController;
+import com.zhiwei.agent.dto.ChatMessageView;
 import com.zhiwei.agent.dto.OrderConfirmRequest;
+import com.zhiwei.agent.service.AgentSessionService;
 import com.zhiwei.dto.Result;
 import com.zhiwei.dto.UserDTO;
 import com.zhiwei.entity.SeckillVoucher;
@@ -43,6 +45,7 @@ class AgentConfirmGateTest {
     private static final long TEST_SHOP_ID = 999_998L;
     private static final long TEST_USER_ID = 9_200_001L;
     private static final String STREAM_KEY = "stream.orders";
+    private static final String CONV_ID = TEST_USER_ID + ":confirmtest";
 
     @Resource
     private AgentOrderController agentOrderController;
@@ -59,6 +62,9 @@ class AgentConfirmGateTest {
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
+    @Resource
+    private AgentSessionService agentSessionService;
+
     private Long voucherId;
 
     @AfterEach
@@ -74,6 +80,7 @@ class AgentConfirmGateTest {
         stringRedisTemplate.delete("seckill:order:" + voucherId);
         stringRedisTemplate.delete(RedisConstants.AGENT_CONFIRM_KEY + TEST_USER_ID + ":" + voucherId);
         stringRedisTemplate.delete(RedisConstants.ADMIN_ORDER_STATS_KEY + TEST_SHOP_ID);
+        stringRedisTemplate.delete("agent:chat:mem:" + CONV_ID);
         cleanStreamRecords();
         voucherId = null;
     }
@@ -88,6 +95,7 @@ class AgentConfirmGateTest {
 
         OrderConfirmRequest request = new OrderConfirmRequest();
         request.setVoucherId(voucherId);
+        request.setConversationId(CONV_ID);
 
         // 1) 未提议/已过期：拒绝
         Result noProposal = agentOrderController.confirm(request);
@@ -100,6 +108,10 @@ class AgentConfirmGateTest {
         assertTrue(first.getSuccess(), "首次确认应成功: " + first.getErrorMsg());
         assertNotNull(first.getData());
         assertFalse(Boolean.TRUE.equals(stringRedisTemplate.hasKey(confirmKey())), "确认后提议键应被原子删除");
+        List<ChatMessageView> memory = agentSessionService.listMessages(TEST_USER_ID, CONV_ID);
+        assertTrue(memory.stream().anyMatch(m -> "assistant".equals(m.role())
+                        && m.content().contains("已确认下单成功")),
+                "确认成功结果应写回会话记忆（下一轮模型能看到已下单事实）");
 
         // 3) 重复点击：键已不存在 → 拒绝，不会二次下单
         Result second = agentOrderController.confirm(request);

@@ -16,7 +16,8 @@
     </header>
 
     <div class="sec-title">找点吃的</div>
-    <div class="type-grid">
+    <button v-if="typesError" type="button" class="type-error" @click="loadTypes">分类加载失败，点击重试</button>
+    <div v-else class="type-grid">
       <button v-for="t in types" :key="t.id" type="button" class="type-tile"
         @click="$router.push(`/shop/list?type=${t.id}`)">
         <van-image :src="'/imgs' + t.icon" width="30" height="30" class="type-icon" />
@@ -25,9 +26,11 @@
     </div>
 
     <div class="sec-title">大家最近在吃<span class="sec-hint">按热度</span></div>
-    <van-list v-model:loading="loading" :finished="finished" finished-text="没有更多了" @load="loadBlogs">
+    <van-list v-model:loading="loading" :finished="finished" :finished-text="loadError ? '' : '没有更多了'"
+      @load="loadBlogs">
       <BlogCard v-for="b in blogs" :key="b.id" :blog="b" @like="onLike" />
     </van-list>
+    <van-empty v-if="loadError" description="加载失败，点击重试" class="load-error" @click="retryBlogs" />
   </div>
 </template>
 
@@ -42,14 +45,32 @@ import BlogCard from '@/components/BlogCard.vue'
 const router = useRouter()
 const kw = ref('')
 const types = ref([])
+const typesError = ref(false)
 const blogs = ref([])
 const loading = ref(false)
 const finished = ref(false)
+const loadError = ref(false)
 let current = 1
 
-onMounted(async () => {
-  try { types.value = (await shopTypes()).data || [] } catch (e) { showFailToast(e.message) }
-})
+async function loadTypes() {
+  typesError.value = false
+  try {
+    types.value = (await shopTypes()).data || []
+  } catch (e) {
+    typesError.value = true
+  }
+}
+
+onMounted(loadTypes)
+
+function retryBlogs() {
+  blogs.value = []
+  current = 1
+  finished.value = false
+  loadError.value = false
+  loading.value = true
+  loadBlogs()
+}
 
 async function loadBlogs() {
   try {
@@ -58,7 +79,10 @@ async function loadBlogs() {
     blogs.value.push(...list)
     current++
     if (list.length === 0) finished.value = true
-  } catch (e) { finished.value = true } finally { loading.value = false }
+  } catch (e) {
+    loadError.value = true
+    finished.value = true
+  } finally { loading.value = false }
 }
 
 async function onLike(blog) {
@@ -115,6 +139,19 @@ function onSearch() {
 .search :deep(.van-icon-search) { color: var(--z-ink-45); }
 
 .type-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; padding: 0 14px; }
+.type-error {
+  display: block;
+  width: calc(100% - 28px);
+  margin: 0 14px;
+  padding: 12px;
+  border: 1px dashed var(--z-line);
+  border-radius: 8px;
+  background: var(--z-card);
+  color: var(--z-ink-60);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
 .type-tile {
   display: flex;
   flex-direction: column;
@@ -131,4 +168,5 @@ function onSearch() {
 .type-tile:active { background: #f1e7e0; }
 .type-icon { background: transparent; }
 .type-name { font-size: 11.5px; line-height: 1.2; letter-spacing: 0.01em; }
+.load-error { cursor: pointer; }
 </style>

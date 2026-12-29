@@ -220,7 +220,7 @@ async function send(text) {
   streaming.value = true
   scrollBottom()
   controller = new AbortController()
-  await streamChat({
+  const status = await streamChat({
     message,
     conversationId,
     mode: expertMode.value,
@@ -260,12 +260,14 @@ async function send(text) {
       scrollBottom()
     }
   })
-  // 流结束但未收到 done/error（如连接被切断/用户停止）时兜底复位
-  if (streaming.value) {
-    reply.pending = false
-    streaming.value = false
-    scrollBottom()
+  // 统一收尾：用户主动停止不提示；已有 onError 不重复提示；
+  // 流在既没 done 也没 error 的情况下结束，视为连接中断（不能静默留下空气泡）
+  if (!status.aborted && !status.done && !status.error) {
+    reply.error = reply.error || '连接中断，请重试'
   }
+  reply.pending = false
+  streaming.value = false
+  scrollBottom()
 }
 
 function stop() {
@@ -275,7 +277,7 @@ function stop() {
 async function doConfirm(card) {
   card.state = 'doing'
   try {
-    const r = await confirmOrderApi(card.proposal.voucherId)
+    const r = await confirmOrderApi(card.proposal.voucherId, conversationId)
     card.state = 'done'
     card.orderId = r.data
     card.result = `下单成功，订单号 ${r.data}`

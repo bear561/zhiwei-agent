@@ -99,8 +99,8 @@ agent:
   rag:
     store: redis          # redis|simple（无 Docker 环境回退 SimpleVectorStore+文件持久化）
     simple-file: data/simple-vector-store.json
-    # RAG 管理接口（ingest/search）允许的 C 端用户 id，逗号分隔；默认演示账号 1014，部署时用环境变量覆盖
-    admin-user-ids: ${RAG_ADMIN_USER_IDS:1014}
+    # RAG 管理接口（ingest/search）允许的 C 端用户 id，逗号分隔；默认演示账号 1013、1014，部署时用环境变量覆盖
+    admin-user-ids: ${RAG_ADMIN_USER_IDS:1013,1014}
 
 # Agent 护栏（2026-12-23）：每用户滑动窗口限流 + 用量账本 TTL
 agent.guard:

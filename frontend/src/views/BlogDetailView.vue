@@ -37,16 +37,9 @@
       </div>
     </div>
 
-    <div class="card comment-placeholder">
-      <span class="comment-glyph" aria-hidden="true">评</span>
-      <span class="comment-text">评论区还在搭建中，很快就能在这里聊味道</span>
-    </div>
-
     <van-action-bar class="post-bar">
       <van-action-bar-icon :icon="blog.isLike ? 'like' : 'like-o'" :text="String(blog.liked)"
         :color="blog.isLike ? '#c8442a' : '#1b2a24'" @click="onLike" />
-      <van-action-bar-icon icon="chat-o" text="评论" color="#1b2a24" />
-      <van-action-bar-icon icon="star-o" text="收藏" color="#1b2a24" />
     </van-action-bar>
   </div>
 </template>
@@ -153,22 +146,6 @@ async function onFollow() {
 .likes-label { font-size: 12px; color: var(--z-ink-45); }
 .likes { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .like-avatar { border: 1px solid var(--z-line-soft); background: var(--z-paper); }
-
-.comment-placeholder { display: flex; align-items: center; gap: 10px; padding: 11px 12px; }
-.comment-glyph {
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  background: #f3e6c8;
-  color: #7c5711;
-  font-family: var(--z-serif);
-  font-size: 14px;
-  font-weight: 700;
-}
-.comment-text { font-size: 12.5px; color: var(--z-ink-45); line-height: 1.5; }
 
 .post-bar {
   --van-action-bar-background: var(--z-card);

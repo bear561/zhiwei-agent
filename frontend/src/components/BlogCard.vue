@@ -1,5 +1,6 @@
 <template>
-  <article class="card blog-card" @click="$router.push(`/blog/${blog.id}`)">
+  <article class="card blog-card" role="link" tabindex="0" @click="$router.push(`/blog/${blog.id}`)"
+    @keydown.enter.self="$router.push(`/blog/${blog.id}`)">
     <van-image v-if="firstImg" :src="firstImg" fit="cover" class="blog-img" radius="7" />
     <h3 class="blog-title">{{ blog.title }}</h3>
     <div class="blog-meta">

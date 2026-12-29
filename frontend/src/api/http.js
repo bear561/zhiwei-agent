@@ -22,7 +22,12 @@ http.interceptors.response.use(
       router.replace('/login')
       return Promise.reject(new Error('请先登录'))
     }
-    return Promise.reject(new Error(err.message || '服务器异常'))
+    // 优先展示后端统一响应里的业务错误；其余把 axios 的英文错误翻译成用户可读文案
+    const msg = err.response?.data?.errorMsg
+    if (msg) return Promise.reject(new Error(msg))
+    if (err.code === 'ECONNABORTED') return Promise.reject(new Error('请求超时，请稍后重试'))
+    if (!err.response) return Promise.reject(new Error('网络异常，请检查网络后重试'))
+    return Promise.reject(new Error('服务器异常，请稍后重试'))
   }
 )
 

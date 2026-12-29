@@ -8,10 +8,12 @@
         :class="{ active: typeId === opt.value }" @click="selectType(opt.value)">{{ opt.text }}</button>
     </div>
 
-    <van-list v-model:loading="loading" :finished="finished" finished-text="没有更多了" @load="loadShops">
+    <van-list v-model:loading="loading" :finished="finished" :finished-text="loadError ? '' : '没有更多了'"
+      @load="loadShops">
       <ShopCard v-for="s in shops" :key="s.id" :shop="s" />
     </van-list>
-    <van-empty v-if="finished && shops.length === 0" description="这一带还没收录商户，换个分类看看" />
+    <van-empty v-if="loadError" description="加载失败，点击重试" class="load-error" @click="reload" />
+    <van-empty v-else-if="finished && shops.length === 0" description="这一带还没收录商户，换个分类看看" />
   </div>
 </template>
 
@@ -31,7 +33,9 @@ const typeOptions = ref([])
 const shops = ref([])
 const loading = ref(false)
 const finished = ref(false)
+const loadError = ref(false)
 let current = 1
+let seq = 0
 
 onMounted(async () => {
   const r = await shopTypes()
@@ -45,26 +49,38 @@ function selectType(value) {
 }
 
 function reload() {
+  // 自增序号：上一分类/上一轮仍在途的响应回来时会因 seq 不匹配被丢弃
+  seq++
   shops.value = []
   current = 1
   finished.value = false
+  loadError.value = false
   loading.value = true
   loadShops()
 }
 
 async function loadShops() {
+  const mySeq = ++seq
+  const page = current
   try {
     let r
     if (name.value) {
-      r = await shopsByName(name.value, current)
+      r = await shopsByName(name.value, page)
     } else {
-      r = await shopsByType(typeId.value, current, X, Y)
+      r = await shopsByType(typeId.value, page, X, Y)
     }
+    if (mySeq !== seq) return
     const list = r.data || []
     shops.value.push(...list)
-    current++
+    current = page + 1
     if (list.length === 0) finished.value = true
-  } catch (e) { finished.value = true } finally { loading.value = false }
+  } catch (e) {
+    if (mySeq !== seq) return
+    loadError.value = true
+    finished.value = true
+  } finally {
+    if (mySeq === seq) loading.value = false
+  }
 }
 </script>
 
@@ -98,4 +114,5 @@ async function loadShops() {
   border-color: var(--z-ink);
   color: #f7f5ee;
 }
+.load-error { cursor: pointer; }
 </style>

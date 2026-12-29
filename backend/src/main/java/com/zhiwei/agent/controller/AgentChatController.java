@@ -136,6 +136,7 @@ public class AgentChatController {
         // 会话级并发锁：同一会话同时只允许一条生成中的流，避免记忆整表重写互相覆盖、标注错位
         String lockToken = sessionService.tryLockConversation(conversationId);
         if (lockToken == null) {
+            timerSample.stop(meterRegistry.timer("zhiwei.agent.chat.duration"));
             return Flux.just(event("error", "该会话正在处理上一条消息，请稍候再试"));
         }
         // context：userId + 可变 holder（ToolContext Map 不可变/被拷贝，value 引用共享）回传提议

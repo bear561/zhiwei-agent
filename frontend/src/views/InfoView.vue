@@ -13,7 +13,7 @@
           <span>{{ store.info.followee || 0 }} 关注</span>
         </div>
       </div>
-      <van-button size="small" plain class="edit-btn" @click="$router.push('/me/edit')">编辑</van-button>
+      <van-button size="small" plain class="edit-btn" @click="onEdit">编辑</van-button>
     </div>
 
     <div class="card entry-card" @click="$router.push('/orders')">
@@ -39,16 +39,20 @@
     <van-tabs v-model:active="tab" sticky class="me-tabs" color="#c8442a"
       title-active-color="#1b2a24" title-inactive-color="rgba(27, 42, 36, 0.46)">
       <van-tab title="我的食帖">
-        <van-list v-model:loading="loadingMy" :finished="finishedMy" finished-text="没有更多了" @load="loadMy">
+        <van-list v-model:loading="loadingMy" :finished="finishedMy"
+          :finished-text="loadErrorMy ? '' : '没有更多了'" @load="loadMy">
           <BlogCard v-for="b in myBlogs" :key="b.id" :blog="b" @like="onLike" />
         </van-list>
-        <van-empty v-if="finishedMy && myBlogs.length === 0" description="还没发过食帖，写下第一篇吧" />
+        <van-empty v-if="loadErrorMy" description="加载失败，点击重试" class="load-error" @click="retryMy" />
+        <van-empty v-else-if="finishedMy && myBlogs.length === 0" description="还没发过食帖，写下第一篇吧" />
       </van-tab>
       <van-tab title="关注">
-        <van-list v-model:loading="loadingFollow" :finished="finishedFollow" finished-text="没有更多了" @load="loadFollow">
+        <van-list v-model:loading="loadingFollow" :finished="finishedFollow"
+          :finished-text="loadErrorFollow ? '' : '没有更多了'" @load="loadFollow">
           <BlogCard v-for="b in followFeed" :key="b.id" :blog="b" @like="onLike" />
         </van-list>
-        <van-empty v-if="finishedFollow && followFeed.length === 0" description="关注的人还没发过食帖" />
+        <van-empty v-if="loadErrorFollow" description="加载失败，点击重试" class="load-error" @click="retryFollow" />
+        <van-empty v-else-if="finishedFollow && followFeed.length === 0" description="关注的人还没发过食帖" />
       </van-tab>
     </van-tabs>
 
@@ -61,7 +65,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
 import { useUserStore } from '@/stores/user'
 import { myBlogs as myBlogsApi, followBlogs, likeBlog } from '@/api/blog'
 import { sign, signCount } from '@/api/user'
@@ -76,11 +80,13 @@ const signed = ref(false)
 const myBlogs = ref([])
 const loadingMy = ref(false)
 const finishedMy = ref(false)
+const loadErrorMy = ref(false)
 let myCurrent = 1
 
 const followFeed = ref([])
 const loadingFollow = ref(false)
 const finishedFollow = ref(false)
+const loadErrorFollow = ref(false)
 let lastId = Date.now()
 let offset = 0
 
@@ -92,13 +98,35 @@ onMounted(async () => {
   } catch (e) { /* 忽略 */ }
 })
 
+function retryMy() {
+  myBlogs.value = []
+  myCurrent = 1
+  finishedMy.value = false
+  loadErrorMy.value = false
+  loadingMy.value = true
+  loadMy()
+}
+
+function retryFollow() {
+  followFeed.value = []
+  lastId = Date.now()
+  offset = 0
+  finishedFollow.value = false
+  loadErrorFollow.value = false
+  loadingFollow.value = true
+  loadFollow()
+}
+
 async function loadMy() {
   try {
     const list = (await myBlogsApi(myCurrent)).data || []
     myBlogs.value.push(...list)
     myCurrent++
     if (list.length === 0) finishedMy.value = true
-  } catch (e) { finishedMy.value = true } finally { loadingMy.value = false }
+  } catch (e) {
+    loadErrorMy.value = true
+    finishedMy.value = true
+  } finally { loadingMy.value = false }
 }
 
 async function loadFollow() {
@@ -113,7 +141,10 @@ async function loadFollow() {
       lastId = d.minTime
       offset = d.offset ?? 0
     }
-  } catch (e) { finishedFollow.value = true } finally { loadingFollow.value = false }
+  } catch (e) {
+    loadErrorFollow.value = true
+    finishedFollow.value = true
+  } finally { loadingFollow.value = false }
 }
 
 async function onLike(blog) {
@@ -131,6 +162,10 @@ async function onSign() {
     signDays.value = (await signCount()).data || signDays.value + 1
     showSuccessToast('签到成功')
   } catch (e) { showFailToast(e.message) }
+}
+
+function onEdit() {
+  showToast('个人资料编辑暂未开放')
 }
 
 async function onLogout() {
@@ -198,4 +233,5 @@ async function onLogout() {
 
 .logout-bar { padding: 18px 16px 8px; }
 .logout-btn { height: 42px; border-radius: 8px; border-color: rgba(200, 68, 42, 0.45); color: var(--z-red); background: transparent; }
+.load-error { cursor: pointer; }
 </style>
