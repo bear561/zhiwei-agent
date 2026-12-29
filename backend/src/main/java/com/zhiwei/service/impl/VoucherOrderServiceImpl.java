@@ -2,6 +2,7 @@ package com.zhiwei.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.zhiwei.dto.OrderView;
 import com.zhiwei.dto.Result;
 import com.zhiwei.entity.Voucher;
 import com.zhiwei.entity.VoucherOrder;
@@ -11,12 +12,14 @@ import com.zhiwei.service.IVoucherOrderService;
 import com.zhiwei.service.IVoucherService;
 import com.zhiwei.utils.RedisConstants;
 import com.zhiwei.utils.RedisIdWorker;
+import com.zhiwei.utils.SystemConstants;
 import com.zhiwei.utils.UserHolder;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.io.ClassPathResource;
@@ -30,10 +33,13 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 秒杀订单服务：
@@ -64,6 +70,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     @Resource
     private RedissonClient redissonClient;
+
+    /** 下单后多少分钟未支付自动取消 */
+    @Value("${zhiwei.order.pay-timeout-minutes:10}")
+    private long payTimeoutMinutes;
 
     // 单线程消费：同一用户的消息串行处理，配合用户级锁保证一人一单
     private static final ExecutorService SECKILL_ORDER_EXECUTOR = Executors.newSingleThreadExecutor();
@@ -237,5 +247,146 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             stringRedisTemplate.opsForHash().increment(
                     RedisConstants.ADMIN_ORDER_STATS_KEY + voucher.getShopId(), day, 1);
         }
+
+        // 超时关单：以支付截止时间为 score 投递到 ZSET 延迟队列，定时任务到期扫描取消
+        long deadline = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(payTimeoutMinutes);
+        stringRedisTemplate.opsForZSet().add(RedisConstants.ORDER_DELAY_KEY, String.valueOf(voucherOrder.getId()), deadline);
+    }
+
+    @Override
+    public Result queryMyOrders(Integer status) {
+        return Result.ok(queryMyOrders(UserHolder.getUser().getId(), status));
+    }
+
+    @Override
+    public List<OrderView> queryMyOrders(Long userId, Integer status) {
+        List<VoucherOrder> orders = query()
+                .eq("user_id", userId)
+                .eq(status != null, "status", status)
+                .orderByDesc("create_time")
+                .list();
+        if (orders.isEmpty()) {
+            return List.of();
+        }
+        List<Long> voucherIds = orders.stream().map(VoucherOrder::getVoucherId).distinct().toList();
+        Map<Long, Voucher> vouchers = new HashMap<>();
+        for (Voucher v : voucherService.listByIds(voucherIds)) {
+            vouchers.put(v.getId(), v);
+        }
+        return orders.stream().map(order -> {
+            Voucher voucher = vouchers.get(order.getVoucherId());
+            return new OrderView(
+                    order.getId(),
+                    order.getVoucherId(),
+                    voucher == null ? null : voucher.getTitle(),
+                    voucher == null ? null : voucher.getPayValue(),
+                    voucher == null ? null : voucher.getActualValue(),
+                    order.getStatus(),
+                    order.getCreateTime(),
+                    order.getPayTime(),
+                    order.getCreateTime() == null ? null : order.getCreateTime().plusMinutes(payTimeoutMinutes));
+        }).toList();
+    }
+
+    @Override
+    public Result payOrder(Long orderId) {
+        return payOrder(orderId, UserHolder.getUser().getId());
+    }
+
+    @Override
+    public Result payOrder(Long orderId, Long userId) {
+        VoucherOrder order = getById(orderId);
+        // 归属校验：只能支付本人订单
+        if (order == null || !order.getUserId().equals(userId)) {
+            return Result.fail("订单不存在或无权操作");
+        }
+        if (order.getStatus() == null || order.getStatus() != SystemConstants.ORDER_UNPAID) {
+            return Result.fail("订单当前状态不可支付");
+        }
+        // 演示环境直接标记已支付（余额支付）；带状态条件的 CAS 更新防止与超时关单并发
+        boolean paid = update()
+                .set("status", SystemConstants.ORDER_PAID)
+                .set("pay_time", LocalDateTime.now())
+                .set("pay_type", 1)
+                .eq("id", orderId)
+                .eq("status", SystemConstants.ORDER_UNPAID)
+                .update();
+        if (!paid) {
+            return Result.fail("订单已取消或已支付");
+        }
+        stringRedisTemplate.opsForZSet().remove(RedisConstants.ORDER_DELAY_KEY, String.valueOf(orderId));
+        return Result.ok();
+    }
+
+    @Override
+    public int cancelExpiredOrders() {
+        RLock lock = redissonClient.getLock(RedisConstants.LOCK_ORDER_TIMEOUT_KEY);
+        if (!lock.tryLock()) {
+            // 其他实例正在扫描，本轮跳过
+            return 0;
+        }
+        try {
+            long now = System.currentTimeMillis();
+            Set<String> due = stringRedisTemplate.opsForZSet().rangeByScore(RedisConstants.ORDER_DELAY_KEY, 0, now);
+            if (due == null || due.isEmpty()) {
+                return 0;
+            }
+            int cancelled = 0;
+            for (String member : due) {
+                Long orderId;
+                try {
+                    orderId = Long.valueOf(member);
+                } catch (NumberFormatException e) {
+                    stringRedisTemplate.opsForZSet().remove(RedisConstants.ORDER_DELAY_KEY, member);
+                    continue;
+                }
+                // 原子认领：ZREM 成功的实例才有权处理，多实例不会重复取消
+                Long removed = stringRedisTemplate.opsForZSet().remove(RedisConstants.ORDER_DELAY_KEY, member);
+                if (removed == null || removed == 0) {
+                    continue;
+                }
+                try {
+                    if (self.cancelIfUnpaid(orderId)) {
+                        cancelled++;
+                    }
+                } catch (Exception e) {
+                    log.error("超时关单失败, orderId={}", orderId, e);
+                    // 5 秒后重试
+                    stringRedisTemplate.opsForZSet().add(RedisConstants.ORDER_DELAY_KEY, member, now + 5_000);
+                }
+            }
+            return cancelled;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * 未支付订单取消并回补库存（DB + Redis 预扣 + 一人一单集合，让用户可以再次抢购）。
+     * 状态条件更新保证与支付操作互斥；非未支付状态直接返回 false。
+     */
+    @Transactional
+    public boolean cancelIfUnpaid(Long orderId) {
+        VoucherOrder order = getById(orderId);
+        if (order == null) {
+            return false;
+        }
+        boolean cancelled = update()
+                .set("status", SystemConstants.ORDER_CANCELLED)
+                .eq("id", orderId)
+                .eq("status", SystemConstants.ORDER_UNPAID)
+                .update();
+        if (!cancelled) {
+            return false;
+        }
+        iSeckillVoucherService.update()
+                .setSql("stock = stock + 1")
+                .eq("voucher_id", order.getVoucherId())
+                .update();
+        stringRedisTemplate.opsForValue().increment(RedisConstants.SECKILL_STOCK_KEY + order.getVoucherId());
+        stringRedisTemplate.opsForSet().remove(RedisConstants.SECKILL_ORDER_KEY + order.getVoucherId(),
+                String.valueOf(order.getUserId()));
+        log.info("订单超时未支付已取消, orderId={}, userId={}, voucherId={}", orderId, order.getUserId(), order.getVoucherId());
+        return true;
     }
 }

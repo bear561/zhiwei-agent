@@ -112,6 +112,14 @@ public class OrderTools {
         if (stock < 1) {
             return new OrderProposal(false, voucherId, voucher.getTitle(), null, 0, "库存不足");
         }
+        // 一人一单预检：已抢购（含待支付）的用户不再生成提议，确认门二次校验仍由 Lua 保证
+        Boolean bought = stringRedisTemplate.opsForSet().isMember(
+                RedisConstants.SECKILL_ORDER_KEY + voucherId, userId.toString());
+        if (Boolean.TRUE.equals(bought)) {
+            return new OrderProposal(false, voucherId, voucher.getTitle(),
+                    voucher.getPayValue() == null ? null : voucher.getPayValue() / 100.0,
+                    stock, "您已抢购过该券，每人限购一张");
+        }
         OrderProposal proposal = new OrderProposal(true, voucherId, voucher.getTitle(),
                 voucher.getPayValue() == null ? null : voucher.getPayValue() / 100.0,
                 stock, "提议已生成，等待用户确认");

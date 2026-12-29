@@ -26,6 +26,9 @@
           <p v-else class="cc-result" :class="m.state">
             {{ m.state === 'doing' ? '下单中…' : m.state === 'cancelled' ? '已取消' : m.result }}
           </p>
+          <div v-if="m.state === 'done'" class="cc-actions">
+            <van-button size="small" plain @click="$router.push({ path: '/orders', query: { expect: String(m.orderId) } })">去支付</van-button>
+          </div>
         </div>
         <div v-else class="msg-row" :class="m.role">
           <div class="msg-col">
@@ -274,6 +277,7 @@ async function doConfirm(card) {
   try {
     const r = await confirmOrderApi(card.proposal.voucherId)
     card.state = 'done'
+    card.orderId = r.data
     card.result = `下单成功，订单号 ${r.data}`
   } catch (e) {
     card.state = 'failed'

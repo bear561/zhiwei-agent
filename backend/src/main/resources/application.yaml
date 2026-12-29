@@ -77,6 +77,10 @@ springdoc:
 zhiwei:
   upload:
     image-dir: D:/projects/ZhiWei/frontend/public/imgs/
+  # 订单生命周期：下单后超过 N 分钟未支付自动取消并回补库存（ZSET 延迟队列 + 定时扫描）
+  order:
+    pay-timeout-minutes: 10
+    timeout-scan-ms: 1000
 
 # Agent 聊天记忆（Redis LIST，Phase 1）
 agent:
@@ -99,7 +103,5 @@ management:
     web:
       exposure:
         include: health,metrics
-
-
 
 

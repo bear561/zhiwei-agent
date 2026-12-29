@@ -50,7 +50,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showFailToast, showSuccessToast } from 'vant'
+import { showDialog, showFailToast } from 'vant'
 import { shopById } from '@/api/shop'
 import { shopVouchers, seckill } from '@/api/voucher'
 import { formatPrice, formatTime } from '@/utils/format'
@@ -81,8 +81,13 @@ async function onSeckill(v) {
   seckillLoading.value = v.id
   try {
     const r = await seckill(v.id)
-    showSuccessToast(`抢购成功！订单号 ${r.data}`)
     v.stock--
+    showDialog({
+      title: '抢购成功',
+      message: `订单号 ${r.data}\n请在 10 分钟内完成支付，超时订单将自动取消`,
+      confirmButtonText: '去支付',
+      cancelButtonText: '稍后再说'
+    }).then(() => router.push({ path: '/orders', query: { expect: String(r.data) } })).catch(() => {})
   } catch (e) { showFailToast(e.message) } finally { seckillLoading.value = null }
 }
 </script>

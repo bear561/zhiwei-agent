@@ -15,6 +15,8 @@ public class RedisConstants {
     public static final Long LOCK_SHOP_TTL = 10L;
 
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
+    // 一人一单集合：seckill:order:<voucherId>，member = userId（seckill.lua 同名键）
+    public static final String SECKILL_ORDER_KEY = "seckill:order:";
     public static final String BLOG_LIKED_KEY = "blog:liked:";
     public static final String FEED_KEY = "feed:";
     public static final String SHOP_GEO_KEY = "shop:geo:";
@@ -24,6 +26,9 @@ public class RedisConstants {
     // 秒杀：订单消息流与用户级分布式锁
     public static final String ORDER_STREAM_KEY = "stream.orders";
     public static final String LOCK_ORDER_KEY = "lock:order:";
+    // 超时关单：ZSET score = 支付截止时间戳（ms），member = orderId；锁用于多实例下单轮扫描互斥
+    public static final String ORDER_DELAY_KEY = "order:delay";
+    public static final String LOCK_ORDER_TIMEOUT_KEY = "lock:order:timeout";
 
     public static final String SHOP_TYPE_LIST = "cache:shopTypeList";
 

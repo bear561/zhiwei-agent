@@ -16,6 +16,15 @@
       <van-button size="small" plain class="edit-btn" @click="$router.push('/me/edit')">编辑</van-button>
     </div>
 
+    <div class="card entry-card" @click="$router.push('/orders')">
+      <span class="sign-glyph order-glyph" aria-hidden="true">单</span>
+      <div class="sign-text">
+        <div class="sign-main">我的订单</div>
+        <div class="sign-sub">查看秒杀券订单，待支付的订单可在此支付</div>
+      </div>
+      <van-icon name="arrow" color="#9aa59e" />
+    </div>
+
     <div class="card sign-card">
       <span class="sign-glyph" aria-hidden="true">签</span>
       <div class="sign-text">
@@ -153,6 +162,9 @@ async function onLogout() {
 .edit-btn { flex-shrink: 0; border-radius: 6px; border-color: var(--z-line); color: var(--z-ink); padding: 0 12px; }
 
 .sign-card { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+.entry-card { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; }
+.entry-card:active { background: #e2e8df; }
+.order-glyph { background: #dbe8e1; color: #235849; }
 .sign-glyph {
   flex-shrink: 0;
   display: grid;
