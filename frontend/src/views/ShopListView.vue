@@ -24,7 +24,8 @@ import ShopCard from '@/components/ShopCard.vue'
 const route = useRoute()
 // 老前端固定坐标（杭州），走 GEO 5km 查询
 const X = 120.149993, Y = 30.334229
-const typeId = ref(route.query.type ? Number(route.query.type) : 1)
+// 后端 Long id 以字符串下发（避免 JS 精度丢失），这里保持字符串，不转 Number
+const typeId = ref(route.query.type ? String(route.query.type) : '1')
 const name = ref(route.query.name || '')
 const typeOptions = ref([])
 const shops = ref([])
@@ -34,7 +35,7 @@ let current = 1
 
 onMounted(async () => {
   const r = await shopTypes()
-  typeOptions.value.push(...(r.data || []).map(t => ({ text: t.name, value: t.id })))
+  typeOptions.value.push(...(r.data || []).map(t => ({ text: t.name, value: String(t.id) })))
 })
 
 function selectType(value) {

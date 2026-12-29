@@ -164,7 +164,7 @@ docker compose --profile app up -d --build
 
 ### 自动化测试
 
-`mvn test`（需中间件容器启动，测试自清理数据）：**35 个用例通过，1 个真实 LLM 评测默认跳过**。GitHub Actions CI 以 MySQL/Redis 服务容器执行同一套 `mvn verify`。
+`mvn test`（需中间件容器启动，测试自清理数据）：**37 个用例通过，1 个真实 LLM 评测默认跳过**。GitHub Actions CI 以 MySQL/Redis 服务容器执行同一套 `mvn verify`。
 
 - 秒杀并发：60 线程抢 10 库存 → 恰 10 成功、0 超卖、Redis/DB 库存归 0、DB 10 单、每人一单
 - 确认门：未提议/过期拒绝、GETDEL 一次性消费、重复点击拒绝、重提后仍被 Lua 一人一单拦截

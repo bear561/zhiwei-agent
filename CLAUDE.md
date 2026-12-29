@@ -46,7 +46,7 @@ docker compose --profile app ps
 ```powershell
 mvn clean package -DskipTests
 mvn spring-boot:run                  # 端口 8081；Swagger: /swagger-ui.html
-mvn test                             # 集成测试，需 MySQL/Redis 容器已启动（35 个通过 + AgentEval 默认跳过）
+mvn test                             # 集成测试，需 MySQL/Redis 容器已启动（37 个通过 + AgentEval 默认跳过）
 mvn test "-Dtest=ZhiWeiApplicationTests#test"   # 单个测试；PowerShell 下 -D 参数必须加引号
 ```
 
@@ -99,7 +99,7 @@ resources：`seckill.lua` / `rate_limit.lua`、`mapper/VoucherMapper.xml`（name
 - **AI 对话（/chat）**：欢迎页场景卡 `ChatWelcome.vue`（预设问题走智能路由，手动专家在抽屉）；消息 Markdown 渲染用 `utils/markdown.js`（markdown-it + DOMPurify，带渲染缓存）；SSE `ui` 事件经 `UiSink`（ToolContext 可变 holder，同 `ProposalSink`）回传店铺/订单卡片 `ChatUiCards.vue`；SSE `trace` 事件为调用链（模型/路由/首字/总延迟/token/工具调用列表），气泡下可展开，历史回放同 `/messages` 的 `trace` 字段；历史会话走 `/agent/conversations` 摘要 + `/agent/conversations/{id}/messages`，会话 id 存 localStorage。
 - **调用链（后端）**：`ChatClientConfig` 用 `TracingToolCallback.wrap(...)` 注册全部 `@Tool` 对象（`defaultToolCallbacks`），包装层把每次工具调用的名称/参数摘要/耗时/结果写入 ToolContext 里的 `TraceSink`；新增工具对象只需加入 `wrap(...)` 列表，工具方法本身无需埋点。
 - **AI 护栏与观测（2026-12-23）**：`AgentRateLimiter` Lua 滑动窗（`agent:rate:<userId>`，`agent.guard.*`，默认 10 次/60s），超限返回 SSE `error`；专家服务经 `ChatStreamSupport` 改用 `.stream().chatResponse()` 捕获末块 usage（yaml `stream-usage: true`）→ `AgentUsageService` 记 `agent:usage:<userId>` Hash，`GET /agent/usage` 自查；Actuator `health,metrics` + Micrometer 指标 `zhiwei.agent.chat.requests/chat.duration/rate_limited/confirm{result}`。注意 Actuator 端点不经 MVC 拦截器，本地演示公开。
-- **测试**：`mvn test` 共 36 个 @Test（35 个通过 + `AgentEvalTest` 默认跳过；需 MySQL/Redis 容器启动，测试自清理数据；`InterceptorThreadLocalTest` / `ToolErrorIsolationTest` 为纯单元测试不依赖容器；`IngestionIncrementalTest` 会调用 DashScope embedding）。`AgentEvalTest` 为 30 条用例的表驱动评测（路由 16 / 探店工具 5 / 规则 RAG 4 / 订单安全门 5），`RUN_AGENT_EVAL=true mvn "-Dtest=AgentEvalTest" test` 运行（需真实 Key 且 rules.md 已灌库），报告 `backend/target/agent-eval-report.txt` 含每条延迟与 p95。
+- **测试**：`mvn test` 共 38 个 @Test（37 个通过 + `AgentEvalTest` 默认跳过；需 MySQL/Redis 容器启动，测试自清理数据；`InterceptorThreadLocalTest` / `ToolErrorIsolationTest` / `JacksonLongIdTest` 为纯单元测试不依赖容器；`IngestionIncrementalTest` 会调用 DashScope embedding）。`AgentEvalTest` 为 30 条用例的表驱动评测（路由 16 / 探店工具 5 / 规则 RAG 4 / 订单安全门 5），`RUN_AGENT_EVAL=true mvn "-Dtest=AgentEvalTest" test` 运行（需真实 Key 且 rules.md 已灌库），报告 `backend/target/agent-eval-report.txt` 含每条延迟与 p95。
 - 图片：`public/imgs` 种子图与运行期上传落盘同目录，Vite dev 直接伺服；生产由 nginx 以共享卷 `/imgs/` alias 伺服（见 Docker 全栈部署）。
 
 ### Spring AI 改造铁律（Phase 1 起，详见 PLAN.md）
@@ -122,5 +122,6 @@ resources：`seckill.lua` / `rate_limit.lua`、`mapper/VoucherMapper.xml`（name
 - 后端启动需 `LLM_API_KEY` 与 `DB_PASSWORD`（yaml 无默认值，缺失即启动失败）；两者可从根目录 `.env` 取值，但**必须 `export` 后再起 java**（`VAR=值 && java` 写法变量不进子进程环境，症状是启动正常但 DB 全部 Access denied）。
 - 后端端口 8081 独占（勿与其他服务冲突）；数据隔离在 3307/zhiwei、6380。
 - `.gitattributes` 为 `* text=auto`（LF 入库），不要手改工作区换行符。
+- **JSON 里的 Long 一律是字符串**：`config/JacksonConfig` 把 `Long`/`long` 序列化为字符串。秒杀订单号 `timestamp << 32` 约 1.3×10^17，超过 JS 安全整数 2^53，按 JSON number 下发会被前端四舍五入（`134572702752047343` → `134572702752047340`），导致支付/查询报“订单不存在”。前端把 id 当作不透明字符串处理（不要 `Number(id)`、不要和数字 `===`）；路径参数与请求体里的字符串 id 后端仍会解析为 Long。
 - **异步请求与 ThreadLocal**：任何把用户上下文放进 ThreadLocal 的新拦截器/过滤器都必须实现 `AsyncHandlerInterceptor.afterConcurrentHandlingStarted` 释放，否则 SSE 接口会让身份泄漏到线程池（2026-12-29 已修复一次真实漏洞）。
 - `mvn` 启动集成测试前先停掉 `mvn spring-boot:run` 的 dev 进程：两个实例共用 `stream.orders` 消费组 `g1/c1` 会互相抢消息，测试断言不稳定。

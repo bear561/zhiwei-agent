@@ -49,7 +49,8 @@ import BlogCard from '@/components/BlogCard.vue'
 
 const route = useRoute()
 const store = useUserStore()
-const id = Number(route.params.id)
+// 后端 Long id 以字符串下发，保持字符串（不转 Number，避免大 id 精度丢失）
+const id = String(route.params.id)
 const user = ref(null)
 const info = ref(null)
 const followed = ref(false)
@@ -58,7 +59,7 @@ const blogs = ref([])
 const loading = ref(false)
 const finished = ref(false)
 let current = 1
-const isSelf = computed(() => store.profile?.id === id)
+const isSelf = computed(() => String(store.profile?.id) === id)
 
 onMounted(async () => {
   await store.loadProfile().catch(() => {})
