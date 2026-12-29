@@ -4,6 +4,7 @@ import com.zhiwei.agent.dto.ChatMessageView;
 import com.zhiwei.agent.dto.ConversationSummary;
 import com.zhiwei.agent.memory.RedisChatMemoryRepository;
 import com.zhiwei.agent.service.AgentSessionService;
+import com.zhiwei.utils.RedisConstants;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -150,6 +152,41 @@ class AgentSessionServiceTest {
             assertNotNull(views.get(1).trace(), "第 1 轮的调用链不应丢失");
             assertTrue(views.get(3).route() instanceof Map<?, ?> r2 && "SERVICE".equals(r2.get("agent")));
             assertTrue(views.get(2).route() == null, "用户消息不带展示标注");
+        } finally {
+            stringRedisTemplate.delete("agent:chat:mem:" + conv);
+        }
+    }
+
+    @Test
+    void conversationLock_isExclusiveAndTokenChecked() {
+        String conv = OWNER + ":locktest";
+        String key = RedisConstants.AGENT_CONV_LOCK_KEY + conv;
+        stringRedisTemplate.delete(key);
+        try {
+            String token = sessionService.tryLockConversation(conv);
+            assertNotNull(token, "首次应获取到会话锁");
+            assertNull(sessionService.tryLockConversation(conv), "同一会话并发请求应获取失败");
+            sessionService.unlockConversation(conv, "wrong-token");
+            assertNotNull(stringRedisTemplate.opsForValue().get(key), "错误 token 不应释放锁");
+            sessionService.unlockConversation(conv, token);
+            assertNull(stringRedisTemplate.opsForValue().get(key), "正确 token 应释放锁");
+        } finally {
+            stringRedisTemplate.delete(key);
+        }
+    }
+
+    @Test
+    void recentHistory_returnsTailAndEnforcesOwnership() {
+        String conv = OWNER + ":historytest";
+        try {
+            memoryRepository.saveAll(conv, List.of(
+                    new UserMessage("第一问"), new AssistantMessage("第一答"),
+                    new UserMessage("第二问"), new AssistantMessage("第二答")));
+            List<Message> tail = sessionService.recentHistory(OWNER, conv, 2);
+            assertEquals(2, tail.size());
+            assertEquals("第二问", tail.get(0).getText());
+            assertEquals("第二答", tail.get(1).getText());
+            assertTrue(sessionService.recentHistory(OTHER, conv, 2).isEmpty(), "他人会话不返回历史");
         } finally {
             stringRedisTemplate.delete("agent:chat:mem:" + conv);
         }

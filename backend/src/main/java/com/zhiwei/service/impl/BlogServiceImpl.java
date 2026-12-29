@@ -168,6 +168,8 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
             // 推送 zset
             String key = RedisConstants.FEED_KEY + userId;
             stringRedisTemplate.opsForZSet().add(key, blog.getId().toString(), System.currentTimeMillis());
+            // 收件箱 30 天过期，避免 Feed ZSet 永久增长
+            stringRedisTemplate.expire(key, java.time.Duration.ofDays(30));
         }
         // 返回id
         return Result.ok(blog.getId());

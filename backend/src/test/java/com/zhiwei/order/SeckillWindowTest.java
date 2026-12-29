@@ -99,6 +99,8 @@ class SeckillWindowTest {
         assertTrue(Boolean.TRUE.equals(result.getSuccess()), "键缺失应按数据库自愈后成功");
         assertEquals("2", stringRedisTemplate.opsForValue().get(RedisConstants.SECKILL_STOCK_KEY + voucherId), "自愈后预扣 1");
         assertTrue(Boolean.TRUE.equals(stringRedisTemplate.hasKey(RedisConstants.SECKILL_WINDOW_KEY + voucherId)));
+        Long orderSetTtl = stringRedisTemplate.getExpire(RedisConstants.SECKILL_ORDER_KEY + voucherId);
+        assertTrue(orderSetTtl != null && orderSetTtl > 0, "一人一单集合应设置活动结束后过期的 TTL");
 
         // 运行中的预扣值不会被重建覆盖：再删掉库存键前先改成 1，重建应按数据库补建（数据库仍是 3）
         stringRedisTemplate.opsForValue().set(RedisConstants.SECKILL_STOCK_KEY + voucherId, "1");

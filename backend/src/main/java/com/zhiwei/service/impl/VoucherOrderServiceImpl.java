@@ -208,6 +208,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 dead.put("deadReason", "exceeded " + MAX_DELIVERIES + " deliveries");
                 dead.put("deadAt", LocalDateTime.now().toString());
                 stringRedisTemplate.opsForStream().add(RedisConstants.ORDER_DEAD_STREAM_KEY, dead);
+                // 死信保留 7 天供排查，避免无限增长
+                stringRedisTemplate.expire(RedisConstants.ORDER_DEAD_STREAM_KEY, Duration.ofDays(7));
                 stringRedisTemplate.opsForStream().acknowledge(STREAM_KEY, GROUP_NAME, record.getId());
                 log.error("订单消息处理失败超过 {} 次已转入死信 {}: 消息 id {}，内容 {}", MAX_DELIVERIES,
                         RedisConstants.ORDER_DEAD_STREAM_KEY, id, dead);

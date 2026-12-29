@@ -26,7 +26,8 @@ jobs:
           --health-cmd "mysqladmin ping -h 127.0.0.1 -pci_password"
           --health-interval 5s --health-timeout 5s --health-retries 30
       redis:
-        image: redis/redis-stack:7.4.0
+        # redis-stack 的正式 tag 形如 7.4.0-v0，直接用 latest 保证可拉取；后续可锁定到具体版本
+        image: redis/redis-stack:latest
         ports:
           - 6380:6379
         options: >-

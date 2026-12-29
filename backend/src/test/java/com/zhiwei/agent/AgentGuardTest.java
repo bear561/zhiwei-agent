@@ -4,6 +4,7 @@ import com.zhiwei.agent.controller.AgentChatController;
 import com.zhiwei.agent.dto.ChatRequest;
 import com.zhiwei.agent.dto.UsageSink;
 import com.zhiwei.agent.service.AgentRateLimiter;
+import com.zhiwei.agent.service.AgentSessionService;
 import com.zhiwei.agent.service.AgentUsageService;
 import com.zhiwei.dto.UserDTO;
 import com.zhiwei.utils.RedisConstants;
@@ -44,6 +45,7 @@ class AgentGuardTest {
     private static final long RATE_USER = 9_500_001L;
     private static final long USAGE_USER = 9_500_002L;
     private static final long CHAT_USER = 9_500_003L;
+    private static final long SINK_USER = 9_500_004L;
 
     @Resource
     private AgentRateLimiter rateLimiter;
@@ -60,12 +62,16 @@ class AgentGuardTest {
     @Resource
     private MockMvc mockMvc;
 
+    @Resource
+    private AgentSessionService sessionService;
+
     @AfterEach
     void cleanup() {
         UserHolder.removeUser();
         stringRedisTemplate.delete(RedisConstants.AGENT_RATE_KEY + RATE_USER);
         stringRedisTemplate.delete(RedisConstants.AGENT_RATE_KEY + CHAT_USER);
         stringRedisTemplate.delete(RedisConstants.AGENT_USAGE_KEY + USAGE_USER);
+        stringRedisTemplate.delete(RedisConstants.AGENT_USAGE_KEY + SINK_USER);
     }
 
     @Test
@@ -134,6 +140,52 @@ class AgentGuardTest {
         assertEquals(1, events.size());
         assertEquals("error", events.get(0).event());
         assertTrue(events.get(0).data().contains("请求太频繁"));
+    }
+
+    @Test
+    void usageSink_addsRouterTokensAndGlobalUsageIsCounted() {
+        long globalBefore = usageService.globalTokensToday();
+        stringRedisTemplate.delete(RedisConstants.AGENT_USAGE_KEY + SINK_USER);
+        UsageSink sink = new UsageSink();
+        sink.addTokens(50, 20);
+        usageService.record(SINK_USER, sink);
+        assertEquals(50, sink.promptTokens());
+        assertEquals(20, sink.completionTokens());
+        assertEquals(50L, usageService.getUsage(SINK_USER).get("promptTokens"));
+        assertEquals(20L, usageService.getUsage(SINK_USER).get("completionTokens"));
+        assertEquals(globalBefore + 70, usageService.globalTokensToday(), "全站每日用量应累加本次 token");
+    }
+
+    @Test
+    void busyConversation_isRejectedBeforeCallingLlm() {
+        long user = 9_500_005L;
+        String cid = user + ":busy";
+        String rateKey = RedisConstants.AGENT_RATE_KEY + user;
+        stringRedisTemplate.delete(rateKey);
+        stringRedisTemplate.delete(RedisConstants.AGENT_CONV_LOCK_KEY + cid);
+        UserDTO dto = new UserDTO();
+        dto.setId(user);
+        dto.setNickName("busy-tester");
+        UserHolder.saveUser(dto);
+        String token = sessionService.tryLockConversation(cid);
+        try {
+            assertNotNull(token);
+            ChatRequest request = new ChatRequest();
+            request.setMessage("帮我签到");
+            request.setConversationId(cid);
+            request.setMode("auto");
+            List<ServerSentEvent<String>> events = agentChatController
+                    .chat(request, new MockHttpServletResponse())
+                    .collectList().block();
+            assertNotNull(events);
+            assertEquals(1, events.size());
+            assertEquals("error", events.get(0).event());
+            assertTrue(events.get(0).data().contains("正在处理上一条消息"));
+        } finally {
+            sessionService.unlockConversation(cid, token);
+            stringRedisTemplate.delete(rateKey);
+            UserHolder.removeUser();
+        }
     }
 
     @Test

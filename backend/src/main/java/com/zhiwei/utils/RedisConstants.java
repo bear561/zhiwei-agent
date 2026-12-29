@@ -62,4 +62,15 @@ public class RedisConstants {
 
     // Agent 每用户 token 用量累计（Hash：requests/promptTokens/completionTokens/totalTokens）
     public static final String AGENT_USAGE_KEY = "agent:usage:";
+
+    // Agent 全局限流（滑动窗口 ZSet）与全局每日用量账本（Hash，键后缀 yyyyMMdd）
+    public static final String AGENT_RATE_GLOBAL_KEY = "agent:rate:global";
+    public static final String AGENT_USAGE_GLOBAL_KEY = "agent:usage:global:";
+
+    // 会话级并发锁：同一 conversationId 同时只允许一条 SSE 在生成（SET NX + token，释放时比对）
+    public static final String AGENT_CONV_LOCK_KEY = "agent:conv:lock:";
+
+    // RAG 管理接口：search 按用户限流、ingest 互斥锁
+    public static final String AGENT_RAG_SEARCH_RATE_KEY = "agent:rag:rate:";
+    public static final String AGENT_RAG_LOCK_KEY = "agent:rag:lock";
 }

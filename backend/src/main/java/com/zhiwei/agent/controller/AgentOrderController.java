@@ -1,12 +1,16 @@
 package com.zhiwei.agent.controller;
 
 import com.zhiwei.agent.dto.OrderConfirmRequest;
+import com.zhiwei.agent.service.AgentSessionService;
 import com.zhiwei.dto.Result;
 import com.zhiwei.service.IVoucherOrderService;
 import com.zhiwei.utils.RedisConstants;
 import com.zhiwei.utils.UserHolder;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -21,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
  * @author xiongjie
  * @since 2026-12-08
  */
+@Slf4j
 @RestController
 @RequestMapping("/agent/order")
 public class AgentOrderController {
@@ -33,6 +38,12 @@ public class AgentOrderController {
 
     @Resource
     private MeterRegistry meterRegistry;
+
+    @Resource
+    private ChatMemory chatMemory;
+
+    @Resource
+    private AgentSessionService sessionService;
 
     @PostMapping("/confirm")
     public Result confirm(@RequestBody OrderConfirmRequest request) {
@@ -47,6 +58,16 @@ public class AgentOrderController {
             return rejected("提议已过期或未提议，请让助手重新提议");
         }
         Result result = voucherOrderService.seckillVoucher(request.getVoucherId(), userId);
+        // 确认结果回写会话记忆：下一轮聊天里模型能看到"已下单"事实，不再重复提议（仅本人会话）
+        if (Boolean.TRUE.equals(result.getSuccess()) && request.getConversationId() != null
+                && sessionService.belongsTo(userId, request.getConversationId())) {
+            try {
+                chatMemory.add(request.getConversationId(),
+                        new AssistantMessage("用户已确认下单成功，订单号 " + result.getData() + "，可在「我的订单」中支付。"));
+            } catch (Exception e) {
+                log.warn("确认结果写回记忆失败, conversationId={}: {}", request.getConversationId(), e.getMessage());
+            }
+        }
         meterRegistry.counter("zhiwei.agent.confirm",
                 "result", Boolean.TRUE.equals(result.getSuccess()) ? "success" : "rejected").increment();
         return result;

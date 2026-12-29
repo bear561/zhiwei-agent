@@ -39,6 +39,8 @@ spring:
           temperature: 0.3
           # 流式末块返回 token usage（ChatStreamSupport 捕获 → agent:usage:<userId>）
           stream-usage: true
+          # 单次模型回复输出上限，防止长回答失控消耗 token（思考型模型的最终答案远小于此值）
+          max-tokens: 2048
       embedding:
         # base-url 不含 /v1，默认 embeddings-path /v1/embeddings 拼出 /compatible-mode/v1/embeddings
         base-url: https://dashscope.aliyuncs.com/compatible-mode
@@ -97,11 +99,17 @@ agent:
   rag:
     store: redis          # redis|simple（无 Docker 环境回退 SimpleVectorStore+文件持久化）
     simple-file: data/simple-vector-store.json
+    # RAG 管理接口（ingest/search）允许的 C 端用户 id，逗号分隔；默认演示账号 1014，部署时用环境变量覆盖
+    admin-user-ids: ${RAG_ADMIN_USER_IDS:1014}
 
 # Agent 护栏（2026-12-23）：每用户滑动窗口限流 + 用量账本 TTL
 agent.guard:
   rate-limit-per-minute: 10
   window-seconds: 60
+  global-rate-limit-per-minute: 300
+  daily-token-budget: 1000000
+  router-timeout-seconds: 30
+  stream-timeout-seconds: 120
   usage-ttl-days: 30
 
 # 观测：演示环境公开 health/metrics（Actuator 端点不经 MVC 拦截器；本地演示用，生产应限制访问）
@@ -110,4 +118,3 @@ management:
     web:
       exposure:
         include: health,metrics
-

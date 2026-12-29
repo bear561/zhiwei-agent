@@ -10,12 +10,14 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
 import java.time.LocalDateTime;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
  * Agent 分发器（Phase 4）：按路由决策分发到三个专家（共享同一 conversationId 记忆）。
  * 路由决策 LPUSH+LTRIM 记入 agent:route:log（可观测性演示，保留 200 条）。
+ * 2026-12-29：不再记录用户消息原文（隐私），只记长度；日志键设置 7 天过期，避免无限堆积。
  *
  * @author xiongjie
  * @since 2026-12-08
@@ -59,10 +61,11 @@ public class AgentDispatcher {
             entry.put("conversationId", conversationId);
             entry.put("agent", decision.agent().name());
             entry.put("reason", decision.reason());
-            entry.put("message", message.length() > 100 ? message.substring(0, 100) : message);
+            entry.put("messageLength", message.length());
             String json = objectMapper.writeValueAsString(entry);
             stringRedisTemplate.opsForList().leftPush(RedisConstants.AGENT_ROUTE_LOG_KEY, json);
             stringRedisTemplate.opsForList().trim(RedisConstants.AGENT_ROUTE_LOG_KEY, 0, LOG_KEEP - 1);
+            stringRedisTemplate.expire(RedisConstants.AGENT_ROUTE_LOG_KEY, Duration.ofDays(7));
         } catch (Exception e) {
             // 日志失败不影响对话主路径
             log.warn("路由日志写入失败: {}", e.getMessage());

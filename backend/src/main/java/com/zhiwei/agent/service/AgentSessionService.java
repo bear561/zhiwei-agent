@@ -6,16 +6,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhiwei.agent.dto.ChatMessageView;
 import com.zhiwei.agent.dto.ConversationSummary;
 import com.zhiwei.agent.memory.RedisChatMemoryRepository;
+import com.zhiwei.utils.RedisConstants;
 import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Collections;
 import java.util.regex.Pattern;
 
 /**
@@ -26,6 +32,7 @@ import java.util.regex.Pattern;
  * @author xiongjie
  * @since 2026-12-08
  */
+@Slf4j
 @Service
 public class AgentSessionService {
 
@@ -33,12 +40,20 @@ public class AgentSessionService {
     private static final DateTimeFormatter LAST_ACTIVE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     /** 客户端会话 id 只允许字母数字与 _ -，最长 64：它最终会成为 Redis key 的一部分 */
     private static final Pattern CLIENT_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
+    /** 会话并发锁：同一会话同时只允许一条生成中的流，TTL 兜底防止异常未释放 */
+    private static final Duration CONV_LOCK_TTL = Duration.ofMinutes(10);
+    private static final DefaultRedisScript<Long> UNLOCK_SCRIPT = new DefaultRedisScript<>(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+            Long.class);
 
     @Resource
     private RedisChatMemoryRepository memoryRepository;
 
     @Resource
     private ObjectMapper objectMapper;
+
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
 
     /**
      * 拼服务端会话 id：userId 前缀 + 客户端 id（空则生成）。
@@ -140,6 +155,45 @@ public class AgentSessionService {
         }
         memoryRepository.deleteByConversationId(conversationId);
         return true;
+    }
+
+    /**
+     * 最近若干条消息（USER/ASSISTANT，供路由理解指代）；调用方须保证 conversationId 归属当前用户
+     */
+    public List<Message> recentHistory(Long userId, String conversationId, int maxMessages) {
+        if (!belongsTo(userId, conversationId) || maxMessages <= 0) {
+            return List.of();
+        }
+        List<Message> all = memoryRepository.findByConversationId(conversationId);
+        if (all.size() <= maxMessages) {
+            return all;
+        }
+        return all.subList(all.size() - maxMessages, all.size());
+    }
+
+    /**
+     * 尝试获取会话级生成锁：成功返回锁 token，已被其他请求占用返回 null
+     */
+    public String tryLockConversation(String conversationId) {
+        String token = UUID.randomUUID().toString(true);
+        Boolean ok = stringRedisTemplate.opsForValue()
+                .setIfAbsent(RedisConstants.AGENT_CONV_LOCK_KEY + conversationId, token, CONV_LOCK_TTL);
+        return Boolean.TRUE.equals(ok) ? token : null;
+    }
+
+    /**
+     * 释放会话锁：比对 token 再删除，避免误删其他请求后来获取的锁（可在任意线程调用）
+     */
+    public void unlockConversation(String conversationId, String token) {
+        if (StrUtil.isBlank(token)) {
+            return;
+        }
+        try {
+            stringRedisTemplate.execute(UNLOCK_SCRIPT,
+                    Collections.singletonList(RedisConstants.AGENT_CONV_LOCK_KEY + conversationId), token);
+        } catch (Exception e) {
+            log.warn("释放会话锁失败, conversationId={}: {}", conversationId, e.getMessage());
+        }
     }
 
     private String titleOf(String text) {

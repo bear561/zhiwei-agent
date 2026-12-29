@@ -12,4 +12,7 @@ import lombok.Data;
 public class OrderConfirmRequest {
 
     private Long voucherId;
+
+    /** 会话 id（可选）：确认成功后把结果写回该会话记忆，前端从确认卡跳转前传入 */
+    private String conversationId;
 }

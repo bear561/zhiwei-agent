@@ -40,6 +40,18 @@ public class AgentRateLimiter {
         return allowed;
     }
 
+    /**
+     * 全站级滑动窗口限流：所有用户共享一个配额，防止整体调用量把模型成本打爆
+     */
+    public boolean tryAcquireGlobal() {
+        boolean allowed = rateLimiter.tryAcquire(RedisConstants.AGENT_RATE_GLOBAL_KEY,
+                properties.getGlobalRateLimitPerMinute(), properties.getWindowSeconds());
+        if (!allowed) {
+            meterRegistry.counter("zhiwei.agent.rate_limited").increment();
+        }
+        return allowed;
+    }
+
     public int limitPerWindow() {
         return properties.getRateLimitPerMinute();
     }

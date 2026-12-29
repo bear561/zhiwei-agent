@@ -7,6 +7,8 @@ import jakarta.annotation.Resource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -54,6 +56,34 @@ public class AgentUsageService {
             }
         }
         stringRedisTemplate.expire(key, properties.getUsageTtlDays(), TimeUnit.DAYS);
+        // 全站每日用量账本：用于每日 token 预算判断，保留 2 天
+        String globalKey = globalKeyToday();
+        hash.increment(globalKey, F_REQUESTS, 1L);
+        if (sink != null && sink.hasUsage()) {
+            int prompt = sink.promptTokens();
+            int completion = sink.completionTokens();
+            if (prompt > 0) {
+                hash.increment(globalKey, F_PROMPT, (long) prompt);
+            }
+            if (completion > 0) {
+                hash.increment(globalKey, F_COMPLETION, (long) completion);
+            }
+            if (prompt + completion > 0) {
+                hash.increment(globalKey, F_TOTAL, (long) (prompt + completion));
+            }
+        }
+        stringRedisTemplate.expire(globalKey, 2, TimeUnit.DAYS);
+    }
+
+    /**
+     * 今日全站已消耗 token（prompt + completion）
+     */
+    public long globalTokensToday() {
+        return toLong(stringRedisTemplate.opsForHash().get(globalKeyToday(), F_TOTAL));
+    }
+
+    private String globalKeyToday() {
+        return RedisConstants.AGENT_USAGE_GLOBAL_KEY + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
     }
 
     /**

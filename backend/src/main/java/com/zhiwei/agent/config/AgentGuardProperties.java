@@ -21,4 +21,16 @@ public class AgentGuardProperties {
 
     /** 用户 token 用量 Hash 的过期天数（每次记录刷新） */
     private int usageTtlDays = 30;
+
+    /** 全站滑动窗口内最多 LLM 请求数（所有用户合计） */
+    private int globalRateLimitPerMinute = 300;
+
+    /** 全站每日 token 预算（prompt + completion，超过后拒绝新对话） */
+    private long dailyTokenBudget = 1_000_000L;
+
+    /** 路由 LLM 调用超时（秒）：超时回退探店专家，避免长时间占用请求 */
+    private int routerTimeoutSeconds = 30;
+
+    /** SSE 流两次事件之间的空闲超时（秒） */
+    private int streamTimeoutSeconds = 120;
 }

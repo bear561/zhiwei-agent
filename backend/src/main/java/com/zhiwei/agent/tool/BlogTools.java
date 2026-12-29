@@ -25,13 +25,23 @@ public class BlogTools {
     @Resource
     private IBlogService blogService;
 
-    @Tool(description = "获取当前最热门的探店笔记列表（按点赞数降序），含标题、正文、点赞数、作者、关联店铺ID")
+    private static final int HOT_CONTENT_MAX = 200;
+
+    @Tool(description = "获取当前最热门的探店笔记列表（按点赞数降序），含标题、正文摘要（最多 200 字）、点赞数、作者、关联店铺ID；需要全文时再调用 getBlogById")
     public List<BlogBrief> hotBlogs() {
         Result result = blogService.queryHotBlog(1);
         if (!Boolean.TRUE.equals(result.getSuccess()) || !(result.getData() instanceof List<?> list)) {
             return List.of();
         }
-        return list.stream().map(b -> BlogBrief.from((Blog) b)).toList();
+        return list.stream().map(b -> (Blog) b).map(b -> {
+            BlogBrief brief = BlogBrief.from(b);
+            String content = brief.content();
+            if (content != null && content.length() > HOT_CONTENT_MAX) {
+                content = content.substring(0, HOT_CONTENT_MAX) + "…";
+            }
+            return new BlogBrief(brief.id(), brief.title(), content, brief.liked(), brief.comments(),
+                    brief.author(), brief.shopId());
+        }).toList();
     }
 
     @Tool(description = "根据笔记ID查询探店笔记详情：标题、正文、点赞数、评论数、作者、关联店铺ID")

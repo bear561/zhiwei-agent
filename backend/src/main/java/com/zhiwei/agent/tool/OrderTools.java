@@ -60,6 +60,8 @@ public class OrderTools {
                 .eq("user_id", userId)
                 .eq(status != null, "status", status)
                 .orderByDesc("create_time")
+                // 只把最近 20 条订单交给模型，避免历史订单把上下文与 token 撑爆（完整列表有 C 端"我的订单"页）
+                .last("LIMIT 20")
                 .list();
         List<OrderBrief> briefs = orders.stream().map(OrderBrief::from).toList();
         // 结构化 UI：订单卡片经 SSE ui 事件展示

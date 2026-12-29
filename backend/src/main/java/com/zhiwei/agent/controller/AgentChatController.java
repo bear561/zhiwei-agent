@@ -3,10 +3,11 @@ package com.zhiwei.agent.controller;
 import cn.hutool.core.util.StrUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhiwei.agent.config.AgentGuardProperties;
 import com.zhiwei.agent.dto.ChatRequest;
 import com.zhiwei.agent.dto.ProposalSink;
-import com.zhiwei.agent.dto.TraceSink;
 import com.zhiwei.agent.dto.RouteDecision;
+import com.zhiwei.agent.dto.TraceSink;
 import com.zhiwei.agent.dto.UiSink;
 import com.zhiwei.agent.dto.UsageSink;
 import com.zhiwei.agent.service.AgentDispatcher;
@@ -24,6 +25,7 @@ import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.http.MediaType;
@@ -31,20 +33,27 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Agent 对话接口（Phase 1 起；Phase 3 mode/confirm；Phase 4 auto 路由默认）。
  * /agent/** 不在 MvcConfig 白名单，天然要求登录。
  * SSE 事件：route（auto 首事件，{agent,reason}）、message 逐 chunk、ui 结构化卡片、
  * confirm 带 OrderProposal（确认卡片）、trace 调用链（工具调用/token/延迟）、
- * done 带完整 conversationId、error 带原因。
+ * done 带完整 conversationId、error 带脱敏后的原因。
  * 手动 mode（explorer/service/order）直连专家，便于测试。
+ * <p>
+ * 可靠性（2026-12-29）：路由在 boundedElastic 上异步执行并带超时（不占 servlet 线程），超时/异常回退探店专家；
+ * 整条流有事件间空闲超时；同一会话用 Redis 锁串行（并发请求直接提示稍候）；全站限流与每日 token 预算在入口拦截；
+ * 对前端只暴露通用错误文案，异常细节只进日志。
  *
  * @author xiongjie
  * @since 2026-11-30
@@ -56,6 +65,8 @@ public class AgentChatController {
 
     /** 单条消息长度上限：防止超大输入把 token 成本与上下文撑爆 */
     private static final int MAX_MESSAGE_LENGTH = 2000;
+    /** 路由参考的历史消息条数 */
+    private static final int ROUTE_HISTORY_MESSAGES = 6;
 
     @Resource
     private ExplorerAgentService explorerAgentService;
@@ -80,6 +91,9 @@ public class AgentChatController {
 
     @Resource
     private AgentUsageService usageService;
+
+    @Resource
+    private AgentGuardProperties guardProperties;
 
     @Resource
     private MeterRegistry meterRegistry;
@@ -108,15 +122,27 @@ public class AgentChatController {
             return Flux.just(event("error",
                     "请求太频繁，每分钟最多 " + rateLimiter.limitPerWindow() + " 次，请稍后再试"));
         }
+        // 全站限流 + 每日 token 预算：防整体用量失控（演示环境可配，默认 300 次/分钟、100 万 token/天）
+        if (!rateLimiter.tryAcquireGlobal()) {
+            return Flux.just(event("error", "AI 服务当前繁忙，请稍后再试"));
+        }
+        if (usageService.globalTokensToday() >= guardProperties.getDailyTokenBudget()) {
+            return Flux.just(event("error", "今日 AI 服务额度已用完，请明天再试"));
+        }
         meterRegistry.counter("zhiwei.agent.chat.requests").increment();
         Timer.Sample timerSample = Timer.start(meterRegistry);
 
         String conversationId = sessionService.resolveConversationId(userId, request.getConversationId());
+        // 会话级并发锁：同一会话同时只允许一条生成中的流，避免记忆整表重写互相覆盖、标注错位
+        String lockToken = sessionService.tryLockConversation(conversationId);
+        if (lockToken == null) {
+            return Flux.just(event("error", "该会话正在处理上一条消息，请稍候再试"));
+        }
         // context：userId + 可变 holder（ToolContext Map 不可变/被拷贝，value 引用共享）回传提议
         ProposalSink sink = new ProposalSink();
         // 结构化卡片 holder：工具写入命中店铺/订单，流结束后发 ui 事件
         UiSink uiSink = new UiSink();
-        // token 用量 holder：专家流式 chatResponse 捕获 usage，流结束后记入 agent:usage:<userId>
+        // token 用量 holder：专家流式 chatResponse 捕获 usage + 路由一次性调用累加，流结束后记入账本
         UsageSink usageSink = new UsageSink();
         // 调用链 holder：TracingToolCallback 记录每次工具调用，流结束后汇总成 trace 事件
         TraceSink traceSink = new TraceSink();
@@ -128,27 +154,61 @@ public class AgentChatController {
         toolContext.put("traceSink", traceSink);
 
         String mode = StrUtil.isBlank(request.getMode()) ? "auto" : request.getMode().toLowerCase();
-        Flux<ServerSentEvent<String>> head = Flux.empty();
-        Flux<String> content;
-        // 路由事件负载留档，随后持久化到本轮助手记忆，返回/刷新后可还原徽标
-        String routeEvent = null;
-        long routeMs = 0;
+        Flux<ServerSentEvent<String>> result;
         if ("auto".equals(mode)) {
-            // Phase 4：路由决策 → 分发；route 首事件供前端"已转接"徽标
-            long routeStart = System.currentTimeMillis();
-            RouteDecision decision = routerAgentService.route(request.getMessage());
-            routeMs = System.currentTimeMillis() - routeStart;
-            routeEvent = routeJson(decision);
-            head = Flux.just(event("route", routeEvent));
-            content = agentDispatcher.dispatch(decision, conversationId, userId, request.getMessage(), toolContext);
+            // 路由放到 boundedElastic 上异步执行：不再阻塞 servlet 请求线程；超时/异常回退探店专家（只读、安全）
+            List<Message> history = sessionService.recentHistory(userId, conversationId, ROUTE_HISTORY_MESSAGES);
+            result = Mono.fromCallable(() -> {
+                        long routeStart = System.currentTimeMillis();
+                        RouteDecision decision = routerAgentService.route(request.getMessage(), history, usageSink);
+                        return new RouteResult(decision, System.currentTimeMillis() - routeStart);
+                    })
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .timeout(Duration.ofSeconds(guardProperties.getRouterTimeoutSeconds()))
+                    .onErrorResume(e -> {
+                        if (e instanceof TimeoutException) {
+                            log.warn("路由超时（{}s），兜底探店专家, conversationId={}",
+                                    guardProperties.getRouterTimeoutSeconds(), conversationId);
+                        } else {
+                            log.warn("路由调用异常，兜底探店专家, conversationId={}: {}", conversationId, e.toString());
+                        }
+                        return Mono.just(new RouteResult(
+                                new RouteDecision(RouteDecision.AgentType.EXPLORER, "路由超时或失败，回退探店专家"), 0L));
+                    })
+                    .flatMapMany(rt -> chatStream(rt.decision(), rt.routeMs(), mode, conversationId, userId,
+                            request.getMessage(), toolContext, sink, uiSink, traceSink, usageSink, startedAt));
         } else {
-            content = switch (mode) {
-                case "service" -> serviceAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext);
-                case "order" -> orderAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext);
-                default -> explorerAgentService.streamChat(conversationId, userId, request.getMessage(), toolContext);
-            };
+            result = chatStream(null, 0L, mode, conversationId, userId, request.getMessage(),
+                    toolContext, sink, uiSink, traceSink, usageSink, startedAt);
         }
-        final String savedRoute = routeEvent;
+        return result.doFinally(signal -> {
+            timerSample.stop(meterRegistry.timer("zhiwei.agent.chat.duration"));
+            // 无论正常结束、错误还是客户端取消都释放会话锁
+            sessionService.unlockConversation(conversationId, lockToken);
+        });
+    }
+
+    private record RouteResult(RouteDecision decision, long routeMs) {
+    }
+
+    /**
+     * 组装一条对话流：route 首事件（auto）→ 专家流式 content → ui/confirm/trace/done 收尾。
+     * 超时（事件间空闲超过 stream-timeout-seconds）与任何异常都映射为脱敏的 error 事件。
+     */
+    private Flux<ServerSentEvent<String>> chatStream(RouteDecision decision, long routeMs, String mode,
+                                                     String conversationId, Long userId, String message,
+                                                     Map<String, Object> toolContext, ProposalSink sink,
+                                                     UiSink uiSink, TraceSink traceSink, UsageSink usageSink,
+                                                     long startedAt) {
+        final String savedRoute = decision == null ? null : routeJson(decision);
+        Flux<ServerSentEvent<String>> head = decision == null ? Flux.empty() : Flux.just(event("route", savedRoute));
+        Flux<String> content = decision == null
+                ? switch (mode) {
+                    case "service" -> serviceAgentService.streamChat(conversationId, userId, message, toolContext);
+                    case "order" -> orderAgentService.streamChat(conversationId, userId, message, toolContext);
+                    default -> explorerAgentService.streamChat(conversationId, userId, message, toolContext);
+                }
+                : agentDispatcher.dispatch(decision, conversationId, userId, message, toolContext);
         final long savedRouteMs = routeMs;
         // 首 chunk 到达时间（0 = 尚无输出）
         final long[] firstChunkAt = {0};
@@ -180,7 +240,7 @@ public class AgentChatController {
                     } catch (Exception e) {
                         log.warn("UI 卡片持久化失败, conversationId={}: {}", conversationId, e.getMessage());
                     }
-                    // token 用量入账（无 usage 时仍累计请求数）
+                    // token 用量入账（无 usage 时仍累计请求数；同时写入全站每日账本）
                     try {
                         usageService.record(userId, usageSink);
                     } catch (Exception e) {
@@ -198,12 +258,18 @@ public class AgentChatController {
                             .concatWith(Mono.just(event("trace", tracePayload)))
                             .concatWith(Mono.just(event("done", conversationId)));
                 }))
+                // 事件之间的空闲超时：模型长时间无响应时主动结束，不让连接无限挂起
+                .timeout(Duration.ofSeconds(guardProperties.getStreamTimeoutSeconds()))
                 .onErrorResume(e -> {
+                    if (e instanceof TimeoutException) {
+                        log.warn("Agent 流空闲超时（{}s）, conversationId={}",
+                                guardProperties.getStreamTimeoutSeconds(), conversationId);
+                        return Mono.just(event("error", "模型响应超时，请稍后重试"));
+                    }
                     log.error("Agent 对话异常, conversationId={}", conversationId, e);
-                    String msg = StrUtil.isBlank(e.getMessage()) ? "服务异常，请稍后重试" : e.getMessage();
-                    return Mono.just(event("error", msg));
-                })
-                .doFinally(signal -> timerSample.stop(meterRegistry.timer("zhiwei.agent.chat.duration")));
+                    // 不向客户端透传异常详情（可能含上游地址/SQL/类名），只进日志
+                    return Mono.just(event("error", "服务繁忙，请稍后重试"));
+                });
     }
 
     @GetMapping("/usage")

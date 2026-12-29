@@ -4,6 +4,7 @@ import com.zhiwei.entity.Blog;
 import com.zhiwei.service.IBlogService;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.ScanOptions;
@@ -16,13 +17,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * RAG 增量灌库集成测试（2026-12-29，需 DashScope embedding Key）：
+ * RAG 增量灌库集成测试（2026-12-29，需 DashScope embedding Key；普通 mvn test 默认跳过，
+ * 设置 RUN_RAG_EMBEDDING_TEST=true 才执行，避免常规测试/CI 产生真实 embedding 调用费用）：
  * 源数据删除后重灌，向量库里对应的旧文档应被清理，已入库 id 集合同步更新。
  *
  * @author xiongjie
  * @since 2026-12-29
  */
 @SpringBootTest
+@EnabledIfEnvironmentVariable(named = "RUN_RAG_EMBEDDING_TEST", matches = "true")
 class IngestionIncrementalTest {
 
     private static final String PREFIX = "hmdp:doc:";
