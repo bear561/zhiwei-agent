@@ -257,7 +257,7 @@ spring.ai:
 
 ## Phase 5 — 商家管理端（可选，已确认列入路线图，C 端 + AI 四阶段完成后做）
 
-> **实施状态（2026-12-10）**：✅ 已完成并验证——独立桌面 SPA `admin/`（Vue3 + Element Plus，5174）；商家表 tb_merchant（种子 13900000001/zhiwei123 绑定 shop 1，迁移脚本 db/phase5-admin.sql，初始化脚本已同步供新环境）；独立登录态 login:merchant:<token>（密码 salt@md5）+ AdminAuthInterceptor；写入端点 POST/PUT /shop、POST /voucher、POST /voucher/seckill 移出 C 端白名单改商家鉴权（C 端只读 /shop/*、/shop/of/**、/voucher/list/** 不受影响，回归通过）；管理端本店店铺维护/券发放（shopId 强制）/订单列表/按日统计（Redis hash 埋点在 createVoucherOrder）。实测坑：管道灌迁移 SQL 须 `mysql --default-character-set=utf8mb4` 否则中文乱码；admin vite 配置别漏 `@` 别名。
+> **实施状态（2026-12-10）**：✅ 已完成并验证——独立桌面 SPA `admin/`（Vue3 + Element Plus，5174）；商家表 tb_merchant（种子 13900000001/zhiwei123 绑定 shop 1，迁移脚本 db/phase5-admin.sql（2026-12-29 起并入 Flyway V1 迁移，脚本已移除），初始化脚本已同步供新环境）；独立登录态 login:merchant:<token>（密码 salt@md5）+ AdminAuthInterceptor；写入端点 POST/PUT /shop、POST /voucher、POST /voucher/seckill 移出 C 端白名单（2026-12-29 升级确认这些端点在 Login/Admin 双拦截器下对任何人都不可达，已直接删除，见下方升级记录；C 端只读 /shop/*、/shop/of/**、/voucher/list/** 不受影响，回归通过）；管理端本店店铺维护/券发放（shopId 强制）/订单列表/按日统计（Redis hash 埋点在 createVoucherOrder）。实测坑：管道灌迁移 SQL 须 `mysql --default-character-set=utf8mb4` 否则中文乱码；admin vite 配置别漏 `@` 别名。
 
 - **形态**：独立桌面 SPA（Vue3 + Element Plus，与 C 端 Vant 移动栈分离），商户/平台运营视角。
 - **鉴权**：商家角色体系（tb_user 加 role 字段或独立商家表 + 商家登录）；`POST/PUT /shop`、`POST /voucher/seckill` 等写入端点**移出 MvcConfig 白名单**，改角色拦截器校验；C 端读接口不受影响。
@@ -288,6 +288,24 @@ spring.ai:
 - **Docker 全栈部署**：`backend/frontend/admin` 运行时 Dockerfile（JRE/nginx + 宿主机预构建 jar/dist，构建快、镜像小）+ `nginx.conf`（`/api` 反代并关闭缓冲支持 SSE、SPA history fallback、`/imgs` 指向共享卷）；`docker-compose.yml` 新增 `profiles: ["app"]`（默认 `up -d` 仍只起 MySQL/Redis，不干扰本地开发）；backend 用 env 覆盖 `SPRING_DATASOURCE_URL / SPRING_DATA_REDIS_HOST / SPRING_AI_VECTORSTORE_REDIS_URI / ZHIWEI_UPLOAD_IMAGE_DIR=/data/imgs/`；frontend 首启把 public/imgs 种子图复制进 `imgs-data` 卷，admin/frontend 共享；`scripts/deploy-docker.sh` 一键构建 + `docker compose --profile app up -d --build`。实测容器全栈：8081 health UP、8080/8082 页面、`/api` 代理、admin 登录、上传/删除经共享卷双向可读、SSE 经 nginx 正常（规则 RAG 命中已核销）。
 - **说明**：使用预构建产物镜像而非容器内 Maven/npm 多阶段构建——本机 Docker 镜像源拉取 `maven`/`eclipse-temurin` 不稳定（仅 JRE 拉取成功），且容器内全量拉依赖耗时不可控；README 已同步构建步骤与实测数据。
 
+## 升级记录（2026-12-29，代码审查后的一次集中加固）
+
+> 背景：对项目做了一次只读代码审查（4 路并行：后端核心 / Agent 层 / C 端 / 管理端+部署），发现 2 个可直接利用的安全漏洞和一批"文档说有、实际没有"的口径偏差；随后按"安全 → 清理 → 证据 → 工程化"的顺序分 7 个提交完成升级。未做的事项见文末。
+
+| 提交 | 内容 | 关键设计 |
+|---|---|---|
+| `303344f` fix | **异步请求 ThreadLocal 身份残留（鉴权绕过）+ 食帖存储型 XSS** | `/agent/chat` 返回 `Flux` 属异步请求，原始 Tomcat 线程不会执行 `afterCompletion`，用户身份随线程回池被下一个匿名请求继承。拦截器改实现 `AsyncHandlerInterceptor`（`afterConcurrentHandlingStarted` 释放）+ `preHandle` 先清残留；食帖正文渲染前经 DOMPurify 白名单清洗；Agent 入口加消息长度（2000 字）与会话 id 字符集校验；`InterceptorThreadLocalTest` 回归 |
+| `1f3037b` refactor | **清理课程残留** | 删除 `SimpleRedisLock`/`ILock`/`unlock.lua`、`BlogComments` 空壳、`ShopServiceImpl` 内重复的互斥/逻辑过期实现、三段注释旧秒杀实现、无用的阻塞队列与 `exposeProxy`；类名拼写修正（`LoginInterceptor`/`RefreshTokenInterceptor`）；**删除 C 端不可达的写入端点**（`POST/PUT /shop`、`POST /voucher`、`POST /voucher/seckill`——它们要同时通过 Login 与 Admin 两个拦截器而两者共用一个 `authorization` 头，实际对任何人都是 401）；顺带修复 `isLike` 恒空、发布笔记可带入 `liked`、店铺更新提交前删缓存、LIKE 通配符未转义等 8 个小缺陷 |
+| `c5f89ec` feat | **Agent 调用链可视化** | `TracingToolCallback` 包装全部 `@Tool` 工具（`ChatClientConfig` 改用 `defaultToolCallbacks`），记录每次工具调用的名称/参数摘要/耗时/结果到 `TraceSink`；Controller 流结束汇总模型、路由/首字/总延迟与 token，SSE `trace` 事件下发并随助手记忆持久化（`MemoryEntry.trace`），前端气泡可展开；工具方法零改动 |
+| `1c50419` feat | **订单支付与超时关单闭环** | 落库后 ZADD `order:delay`（score=支付截止）；`OrderTimeoutTask` 每秒扫描，Redisson 锁 + ZREM 原子认领保证多实例不重复取消，取消时回补 DB/Redis 库存并 SREM 一人一单集合（可重新抢购）；`POST /voucher-order/pay/{id}` 状态 CAS 与关单互斥；C 端新增「我的订单」页；`proposeSeckill` 增加一人一单预检；`OrderLifecycleTest` |
+| `fe90b65` test | **AgentEval 扩充到 30 条** | 路由 16 / 探店工具命中 5（经 `TraceSink` 断言工具名）/ 规则 RAG 4 / 订单安全门 5（含"直接下单"注入与 IDOR 泄漏检测）；每条独立会话、记录延迟，报告含准确率与 p95 |
+| `1ca2edc` build | **Flyway + CI + 部署加固** | `hmdp.sql` → `db/migration/V1__init_schema.sql`（已有库 baseline）；GitHub Actions 用 MySQL/Redis 服务容器跑 `mvn verify`；nginx 加 gzip/长缓存/安全头、`/api` 改 Docker DNS 动态解析；镜像锁版本、后端 `HEALTHCHECK`；`*.sh` 强制 LF |
+| 文档 | README / CLAUDE.md / 风险审计同步 | 修正"写入端点改商家鉴权"（实为不可达，已删除）、"CacheClient 逻辑过期已启用"（实为未接入）等口径 |
+
+**已知边界（本次未做，面试口径见 docs/interview/02-risk-audit.md）**：秒杀入口不校验时间窗（发券侧/前端负责）；`seckill.lua` 对库存键缺失会报 Lua 错误且无从 DB 重建库存键的入口；PEL 毒消息会死循环刷日志；订单表缺 `(user_id, voucher_id)` 唯一索引；图片删除无归属校验；验证码未一次性消费、发码/商家登录无限流；工具异常文本会回传给模型；RAG 灌库不删旧文档；compose 端口默认绑 0.0.0.0。
+
+**升级后需手动验证**：`docker compose up -d` → 后端首次启动观察 Flyway 日志（已有数据卷应出现 baseline）→ `mvn test`（期望 24 通过 + 1 跳过）→ `RUN_AGENT_EVAL=true` 跑 30 条评测并重跑 `POST /agent/rag/ingest`（rules.md 已变更）→ `docker compose --profile app up -d --build` 验证镜像 tag（`redis-stack:7.4.0` / `nginx:1.27-alpine` / `temurin:21-jre-jammy`）可拉取。
+
 ## 可选加分项（时间富余再做）
 
 1. Actuator + Spring AI Micrometer 观测；token 用量按用户记 Redis hash `agent:usage:<userId>`（成本意识）。
@@ -304,8 +322,9 @@ spring.ai:
 - `config/RedissonConfig.java` — 6379 硬编码外置（P0 易漏点）
 - `config/MvcConfig.java` — 鉴权契约参照（不改）；`utils/SystemConstants.java` — IMAGE_UPLOAD_DIR 修正
 - 新增 `com.zhiwei.agent.*` 全部包（P1 起）
-- 前端：`frontend/`（Vue3+Vite+Vant4 SPA：vite.config.js、src/api/http.js、src/router/index.js、src/views/*、public/imgs 种子图）；nginx 不再使用
-- 根目录 `docker-compose.yml`（MySQL8 + redis-stack）、`.env.example`（.env gitignore）
+- 前端：`frontend/`（Vue3+Vite+Vant4 SPA：vite.config.js、src/api/http.js、src/router/index.js、src/views/*、public/imgs 种子图）；dev 走 Vite 代理，生产由 frontend/admin 容器内 nginx 反代（`nginx.conf` + `security-headers.conf`）
+- 根目录 `docker-compose.yml`（MySQL8 + redis-stack；profile app 追加 backend/frontend/admin）、`.env.example`（.env gitignore）、`.github/workflows/ci.yml`（CI）
+- 数据库迁移：`backend/src/main/resources/db/migration/V1__init_schema.sql`（Flyway，改表结构新增 V2 起的脚本）
 
 ## 风险与对策（合并）
 

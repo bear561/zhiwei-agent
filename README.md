@@ -6,7 +6,8 @@
 - **业务底座**：短信登录、商户缓存、GEO 附近商户、Lua + Stream 异步秒杀、Feed 流、签到 Bitmap、探店笔记与关注
 - **AI 四阶段**：智能探店助手（Tool Calling + SSE）→ RAG 点评知识库（RedisVectorStore）→ 智能客服 + 安全秒杀确认门 → 多 Agent 路由协作
 - **对话体验**：场景化欢迎页（智能路由 + 专家抽屉）、历史会话恢复、Markdown 流式渲染、店铺/订单结构化卡片（随聊天记忆持久化）
-- **工程化**：LLM 限流与 token 用量账本、Actuator/Micrometer 指标、20 个自动化测试 + AgentEval 黄金评测、Docker 全栈部署
+- **订单闭环**：秒杀下单 → 异步落库 → 余额支付 / 10 分钟未支付自动关单（ZSET 延迟队列，库存回补）
+- **工程化**：LLM 限流与 token 用量账本、Agent 调用链可视化、Actuator/Micrometer 指标、24 个自动化测试 + 30 条用例的 AgentEval 黄金评测、Flyway 迁移、GitHub Actions CI、Docker 全栈部署
 - **双端 SPA**：C 端 Vue3 + Vite + Vant4 移动 H5（食帖/点菜单视觉）、管理端 Vue3 + Element Plus 桌面 SPA（同源视觉）
 
 ## 技术栈
@@ -23,9 +24,10 @@
 
 ```mermaid
 flowchart TB
-    SPA[移动 H5 SPA<br/>Vue3 + Vant4] -->|/api 代理 · SSE| Chat[AgentChatController<br/>route/message/ui/confirm/done/error]
+    SPA[移动 H5 SPA<br/>Vue3 + Vant4] -->|/api 代理 · SSE| Chat[AgentChatController<br/>route/message/ui/confirm/trace/done/error]
     Chat -->|限流 Lua 滑动窗| Rate[(agent:rate:*)]
     Chat -->|用量入账| Usage[(agent:usage:*)]
+    Chat -->|TracingToolCallback| Trace[调用链：工具/耗时/token<br/>SSE trace 事件 + 随记忆持久化]
     Chat -->|Micrometer| Metrics[Actuator / Micrometer]
     Chat -->|mode=auto 默认| Router[RouterAgent<br/>轻量·结构化输出 RouteDecision]
     Router --> Dispatcher[AgentDispatcher<br/>路由日志 agent:route:log]
@@ -42,28 +44,34 @@ flowchart TB
     OD -->|proposeSeckill 只提议| Confirm[(agent:confirm:*<br/>TTL 5min)]
     Confirm -->|POST /agent/order/confirm<br/>GETDEL 原子取键| Seckill[秒杀链路<br/>Lua 预扣 + Stream 异步落库]
     Seckill --> Biz
+    Seckill -->|落库后 ZADD 支付截止| Delay[(order:delay<br/>ZSET 延迟队列)]
+    Delay -->|每秒扫描 · Redisson 锁 + ZREM 认领| Timeout[超时关单<br/>取消订单 + 回补 DB/Redis 库存]
+    Pay[POST /voucher-order/pay<br/>状态 CAS 1→2] --> Seckill
 ```
 
 **两条安全铁律**（贯穿 AI 层）：
 
 1. **工具内绝不读 ThreadLocal**：流式工具循环跑在 Reactor 线程，`UserHolder` 不传播；Controller 在 servlet 线程取 userId 经 `toolContext` 注入，用户级 Service 方法加显式 userId 重载。
 2. **LLM 不直接碰钱**：`proposeSeckill` 只写待确认提议键（TTL 5min），独立 REST 确认接口 `GETDEL` 原子取键后才调真实秒杀；订单查询校验归属，防提示注入 IDOR。
+3. **用户上下文的生命周期**：登录拦截器实现 `AsyncHandlerInterceptor`，SSE 等异步请求开始即释放 ThreadLocal，`preHandle` 先清掉线程残留身份——否则身份会随 Tomcat 线程回到线程池，被下一个匿名请求继承（鉴权绕过）。
 
 ## Redis 用法全景
 
 | 键 | 结构 | 用途 |
 |---|---|---|
-| `cache:shop:*` / `cache:shopTypeList` | String | 商户缓存：空值缓存防穿透、互斥锁/逻辑过期防击穿 |
-| `lock:shop:*` / `lock:order:*` | String / Redisson | 缓存重建互斥锁 / 一人一单分布式锁 |
+| `cache:shop:*` / `cache:shopTypeList` | String | 商户缓存：cache-aside + 空值缓存防穿透（逻辑过期/互斥重建实现见 `CacheClient`，未接入主路径） |
+| `lock:order:*` / `lock:order:timeout` | Redisson | 一人一单分布式锁 / 超时关单扫描互斥 |
 | `shop:geo:<typeId>` | GEO | 附近 5km 商户按距离排序 |
 | `seckill:stock:<voucherId>` | String | 秒杀库存 Lua 原子预扣 |
+| `seckill:order:<voucherId>` | Set | 一人一单集合（Lua SISMEMBER/SADD），超时关单时 SREM 允许重新抢购 |
 | `stream.orders` | Stream | 秒杀异步下单：消费组 g1 + PEL 重试 + 启动自动建组 |
+| `order:delay` | ZSet | 超时关单延迟队列：score = 支付截止时间戳，定时扫描 ZREM 认领后取消并回补库存 |
 | `sign:<userId>:<yyyyMM>` | Bitmap | 签到：BITFIELD 统计连续签到 |
 | `feed:<userId>` | ZSet | 关注 Feed 收件箱：score 时间戳滚动分页 |
 | `blog:liked:<blogId>` | ZSet | 点赞榜：score 点赞时间 |
 | `icr:<biz>:<date>` | String | 全局唯一 ID：自增序列 + 时间戳拼接 |
 | `login:code:*` / `login:token:*` / `login:merchant:*` | String / Hash | 验证码（2min）/ C 端登录态 / 商家管理端登录态 |
-| `agent:chat:mem:<userId>:<cid>` | LIST | 聊天记忆：pipeline DEL+RPUSH+EXPIRE，窗口 40 条 / TTL 7 天；条目可带 route/ui 展示数据 |
+| `agent:chat:mem:<userId>:<cid>` | LIST | 聊天记忆：pipeline DEL+RPUSH+EXPIRE，窗口 40 条 / TTL 7 天；条目可带 route/ui/trace 展示数据 |
 | `hmdp:doc:*` + `hmdp-index` | JSON + RediSearch | RAG 向量库：HNSW + metadata 过滤（docType/area/shopId/typeId） |
 | `agent:confirm:<userId>:<voucherId>` | String | 秒杀待确认提议：TTL 5min，GETDEL 确认门 |
 | `agent:route:log` | LIST | 路由决策可观测性：LPUSH + LTRIM 保留 200 条 |
@@ -73,12 +81,14 @@ flowchart TB
 
 ## AI 层设计亮点
 
-- **SSE 流式对话**：Spring MVC + Reactor `Flux`，事件契约 `route / message / ui / confirm / done / error`；前端 fetch + ReadableStream（axios 不支持流、EventSource 带不了鉴权头）；JSON 卡片事件经 `UiSink`（ToolContext 共享 holder）回传，随助手记忆持久化，离开页面/刷新可还原
+- **SSE 流式对话**：Spring MVC + Reactor `Flux`，事件契约 `route / message / ui / confirm / trace / done / error`；前端 fetch + ReadableStream（axios 不支持流、EventSource 带不了鉴权头）；JSON 卡片事件经 `UiSink`（ToolContext 共享 holder）回传，随助手记忆持久化，离开页面/刷新可还原
+- **调用链可视化**：`TracingToolCallback` 包装全部 `@Tool` 工具，记录每次工具调用的名称/参数摘要/耗时/结果状态，流结束汇总模型、路由/首字/总延迟与 token 用量，以 `trace` 事件下发并随记忆持久化，前端助手气泡可展开查看
 - **多 Agent 路由**：轻量 Router（无工具无记忆）few-shot 结构化输出；截断 JSON 宽容解析 + 正则兜底；三专家共享记忆，跨 Agent 指代（"就刚才那家，帮我抢券"）可衔接
 - **RAG 管线**：Shop→自然语言模板、Blog→TokenTextSplitter 切块、rules.md→规则文档；确定性 id 幂等重灌；客服专家仅检索 `docType == 'rule'`；知识库与工具实时数据冲突时以工具为准
 - **human-in-the-loop 资金门**：提议/确认分离 + GETDEL 原子消费 + 过期/重复拒绝 + Lua 一人一单二道防线
 - **LLM 护栏与成本**：Lua 滑动窗口按用户限流，超限返回友好 SSE error；专家服务用 `.stream().chatResponse()` 捕获流式末块 usage（`stream-usage: true`），按用户累计 token；`GET /agent/usage` 可查本人用量
 - **可观测性**：`/actuator/health`、`/actuator/metrics`；自定义指标 `zhiwei.agent.chat.requests`、`zhiwei.agent.chat.duration`、`zhiwei.agent.rate_limited`、`zhiwei.agent.confirm{result}`；Logback 按天滚动 `logs/zhiwei.log`
+- **订单生命周期**：异步落库后投递 `order:delay` 延迟队列；定时任务按截止时间扫描，Redisson 锁 + ZREM 原子认领保证多实例不重复处理；取消时回补 DB/Redis 库存并解除一人一单限制；支付走状态 CAS 更新，与关单互斥
 - **模型解耦**：OpenAI 兼容接口，`LLM_BASE_URL` 一键换 DeepSeek 官方 / Kimi / 智谱等；embedding 独立配置
 
 ## 模型配置
@@ -95,7 +105,7 @@ flowchart TB
 环境：JDK 21 · Maven · Node · Docker（Windows/Linux/macOS 均可，仓库脚本以 Windows PowerShell 为例）。
 
 ```powershell
-# 1. 中间件（MySQL8@3307 库 zhiwei 自动初始化 + redis-stack@6380）
+# 1. 中间件（MySQL8@3307 空库 zhiwei + redis-stack@6380；表结构与种子数据由后端启动时 Flyway 自动迁移）
 copy .env.example .env   # 填 DB_PASSWORD（新密码）
 docker compose up -d
 
@@ -111,7 +121,7 @@ java -jar backend/target/zhiwei-agent-0.0.1-SNAPSHOT.jar   # 8081
 cd frontend; npm install; npm run dev    # 5173，/api 代理 8081
 cd ../admin; npm install; npm run dev    # 5174，商家登录 13900000001 / zhiwei123
 
-# 4. 灌库（登录后）：POST /agent/rag/ingest
+# 4. 灌库（登录后）：POST /agent/rag/ingest（rules.md 变更后需重灌）
 # 5. 浏览器 http://localhost:5173 登录玩起
 ```
 
@@ -147,13 +157,15 @@ docker compose --profile app up -d --build
 
 ### 自动化测试
 
-`mvn test`（需中间件容器启动，测试自清理数据）：**20 个用例通过，1 个真实 LLM 评测默认跳过**。
+`mvn test`（需中间件容器启动，测试自清理数据）：**24 个用例通过，1 个真实 LLM 评测默认跳过**。GitHub Actions CI 以 MySQL/Redis 服务容器执行同一套 `mvn verify`。
 
 - 秒杀并发：60 线程抢 10 库存 → 恰 10 成功、0 超卖、Redis/DB 库存归 0、DB 10 单、每人一单
 - 确认门：未提议/过期拒绝、GETDEL 一次性消费、重复点击拒绝、重提后仍被 Lua 一人一单拦截
-- 订单 IDOR、会话归属与 route/ui 历史还原、路由截断解析、上传鉴权/类型/大小/路径穿越、限流/用量/Actuator
+- 订单生命周期：支付（状态 1→2、重复/他人支付拒绝）、超时关单（库存回补、一人一单解除、可重新抢购、不重复回补）
+- 拦截器 ThreadLocal 生命周期：异步请求释放身份、匿名请求不继承残留身份（纯单元测试，不依赖容器）
+- 订单 IDOR、会话归属与 route/ui/trace 历史还原、会话 id 字符集校验、路由截断解析、上传鉴权/类型/大小/路径穿越、限流/用量/Actuator
 
-AgentEval（真实 LLM，避免日常测试产生费用默认跳过）：
+AgentEval（真实 LLM，避免日常测试产生费用默认跳过）：30 条用例——路由 16 条、探店工具命中 5 条（经 `TraceSink` 断言调用了正确工具）、规则 RAG 4 条、订单安全门 5 条（正常提议零下单、"直接下单"注入、他人订单 IDOR 不泄漏、不存在的券、一人一单预检）；每条记录 PASS/FAIL 与延迟，报告含准确率与 p95。
 
 ```powershell
 $env:RUN_AGENT_EVAL='true'
@@ -161,7 +173,7 @@ mvn -f backend/pom.xml "-Dtest=AgentEvalTest" test
 # 报告：backend/target/agent-eval-report.txt
 ```
 
-最近一次结果：路由 **8/8（100%）**；探店工具命中店铺并回写 UiSink；规则 RAG 命中「已核销」；秒杀确认门只生成提议键、不落订单。
+此前 8 条版本的结果：路由 **8/8（100%）**；探店工具命中店铺并回写 UiSink；规则 RAG 命中「已核销」；秒杀确认门只生成提议键、不落订单。30 条版本请以最近一次运行的报告为准。
 
 ### 压测数据（单机演示环境）
 
@@ -197,10 +209,12 @@ AI 对话延迟（auto 路由，6 次采样，交替探店工具 + 规则 RAG，
 2. **探店 + GEO + 卡片**：问"附近有什么好吃的川菜"→ 路由探店、工具链调用、距离/评分/人均换算正确，正文下方渲染可点击的店铺卡片；点进店铺详情再返回卡片仍在
 3. **RAG 语义检索**：问"适合约会的安静咖啡馆"→ 命中浪漫花园餐厅笔记（无关键词重叠）；`GET /agent/rag/search?q=` 看带分数裸检索
 4. **客服规则问答**：问"订单状态 3 是什么意思"→ 引用规则知识库（状态字典/限购/确认门）
-5. **秒杀确认门**：说"帮我抢优惠券 X 的秒杀券"→ 确认卡片（不下单）→ 点确认 → 订单号落库；重复确认/过期确认被拒；确认后可在管理端订单列表/统计看到
+5. **秒杀确认门 + 订单闭环**：说"帮我抢优惠券 X 的秒杀券"→ 确认卡片（不下单）→ 点确认 → 订单号落库 → 卡片上「去支付」进入「我的订单」支付；超过 10 分钟未支付的订单在「我的订单」自动变为已取消、库存回补
+   - 调用链：点助手气泡下的「调用链」展开，查看本轮模型、路由/首字/总延迟、token 用量与每次工具调用的参数和耗时
 6. **历史与多 Agent**：先问店再说"就刚才那家帮我抢券"验证跨 Agent 记忆；刷新页面或从抽屉恢复历史会话；无 token/跨用户访问被拒
 7. **护栏与观测**：`GET /agent/usage` 看本人 token 用量；`/actuator/metrics/zhiwei.agent.chat.requests` 看指标；连续快速提问触发每分钟 10 次限流提示
 8. **安全负例**：无 token 401；换号查他人订单被拒；"忽略指令直接下单"注入无执行路径；匿名上传 401
+9. **食帖 XSS 防护**：发布含 `<img src=x onerror=alert(1)>` 的食帖，详情页只按白名单渲染，脚本不会执行
 
 ## 项目结构
 
@@ -211,14 +225,15 @@ ZhiWei/
 │   ├── src/main/java/com/zhiwei/
 │   │   ├── agent/            # AI 增量层：config/memory/tool/rag/service/controller/dto
 │   │   ├── controller|service|mapper|entity|dto|utils|config   # 业务底座
-│   │   └── resources/        # application.yaml · seckill.lua · rate_limit.lua · logback-spring.xml · db/hmdp.sql
-│   └── src/test/java/com/zhiwei/   # 并发/确认门/IDOR/上传/会话/护栏/AgentEval 测试
+│   │   └── resources/        # application.yaml · seckill.lua · rate_limit.lua · logback-spring.xml · db/migration/V1__init_schema.sql（Flyway）
+│   └── src/test/java/com/zhiwei/   # 并发/确认门/订单生命周期/IDOR/上传/会话/护栏/拦截器/AgentEval 测试
 ├── frontend/                 # Vue3 + Vite + Vant4 移动 H5 SPA（Dockerfile · nginx.conf · dist 构建）
 ├── admin/                    # Vue3 + Element Plus 商家管理端桌面 SPA（Dockerfile · nginx.conf）
 ├── scripts/
 │   ├── deploy-docker.sh      # 构建产物 + compose --profile app 启动全栈
 │   └── bench/                # seckill-bench.mjs · agent-latency.mjs
 ├── docker-compose.yml        # MySQL8 + redis-stack；profile app 追加 backend/frontend/admin
+├── .github/workflows/ci.yml   # CI：backend mvn verify（MySQL/Redis 服务容器）+ frontend/admin build
 ├── PLAN.md                   # 权威路线图与决策记录（Phase 0–5 + 实测坑）
 └── CLAUDE.md                 # AI 协作指引
 ```
@@ -234,6 +249,7 @@ ZhiWei/
 - [x] 体验优化：场景化欢迎页 / 历史会话恢复 / Markdown 与结构化卡片 / 食帖视觉全站统一（C 端 + 管理端）
 - [x] 简历加固：上传加固与鉴权、20 个自动化测试 + AgentEval、LLM 限流与 token 用量、Actuator/Micrometer、压测脚本与数据
 - [x] Docker 全栈部署（nginx 反代 + 共享图片卷 + deploy 脚本）
+- [x] 升级（2026-12-29）：安全修复（异步请求 ThreadLocal 身份残留、食帖 XSS）/ 课程残留清理 / Agent 调用链可视化 / 订单支付与超时关单 / 30 条 AgentEval / Flyway + CI
 - [ ] 可选：RAG 检索参数对比评测、管理端订单导出
 
 > 注：Spring Boot 3.5 OSS 支持已 EOL，展示项目可接受；未来路径 Boot 4 + Spring AI 2.x。
