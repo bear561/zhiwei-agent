@@ -54,6 +54,7 @@ flowchart TB
 1. **工具内绝不读 ThreadLocal**：流式工具循环跑在 Reactor 线程，`UserHolder` 不传播；Controller 在 servlet 线程取 userId 经 `toolContext` 注入，用户级 Service 方法加显式 userId 重载。
 2. **LLM 不直接碰钱**：`proposeSeckill` 只写待确认提议键（TTL 5min），独立 REST 确认接口 `GETDEL` 原子取键后才调真实秒杀；订单查询校验归属，防提示注入 IDOR。
 3. **用户上下文的生命周期**：登录拦截器实现 `AsyncHandlerInterceptor`，SSE 等异步请求开始即释放 ThreadLocal，`preHandle` 先清掉线程残留身份——否则身份会随 Tomcat 线程回到线程池，被下一个匿名请求继承（鉴权绕过）。
+4. **登录与上传的最小防护**：验证码一次性消费、发码与登录失败滑动窗口限流、图片删除只允许上传者本人、食帖正文 DOMPurify 白名单渲染。
 
 ## Redis 用法全景
 
@@ -64,7 +65,10 @@ flowchart TB
 | `shop:geo:<typeId>` | GEO | 附近 5km 商户按距离排序 |
 | `seckill:stock:<voucherId>` | String | 秒杀库存 Lua 原子预扣 |
 | `seckill:order:<voucherId>` | Set | 一人一单集合（Lua SISMEMBER/SADD），超时关单时 SREM 允许重新抢购 |
-| `stream.orders` | Stream | 秒杀异步下单：消费组 g1 + PEL 重试 + 启动自动建组 |
+| `seckill:window:<voucherId>` | String | 秒杀活动时间窗 "begin:end"（毫秒），Lua 预扣前原子判断；发券写入、启动/请求时按数据库自愈 |
+| `stream.orders` | Stream | 秒杀异步下单：消费组 g1 + XCLAIM 重试（空闲 ≥2s）+ 投递超限转死信 `stream.orders.dead` + 启动自动建组 |
+| `order:delay` | ZSet | 超时关单延迟队列：score = 支付截止时间戳，定时扫描 ZREM 认领后取消并回补库存 |
+| `upload:owner:<path>` | String | 上传归属（u:<userId> / m:<shopId>，7 天），图片删除只允许上传者本人 |
 | `order:delay` | ZSet | 超时关单延迟队列：score = 支付截止时间戳，定时扫描 ZREM 认领后取消并回补库存 |
 | `sign:<userId>:<yyyyMM>` | Bitmap | 签到：BITFIELD 统计连续签到 |
 | `feed:<userId>` | ZSet | 关注 Feed 收件箱：score 时间戳滚动分页 |
@@ -78,15 +82,18 @@ flowchart TB
 | `agent:rate:<userId>` | ZSet + Lua | 每用户 LLM 调用滑动窗口限流（默认 10 次/60s，`agent.guard.*` 可配） |
 | `agent:usage:<userId>` | Hash | token 用量账本：requests / promptTokens / completionTokens / totalTokens |
 | `agent:rag:stats` | Hash | 灌库统计 |
+| `agent:rag:doc:ids` | Set | 已入库文档 id 集合：重灌时据此清理源数据已删除的旧文档（增量同步） |
+| `login:code:limit:*` / `login:fail:*` / `login:fail:merchant:*` | ZSet + Lua | 登录防护：发码 1 次/分钟、C 端登录失败 5 次/2 分钟锁定、商家登录失败 5 次/10 分钟锁定 |
 
 ## AI 层设计亮点
 
 - **SSE 流式对话**：Spring MVC + Reactor `Flux`，事件契约 `route / message / ui / confirm / trace / done / error`；前端 fetch + ReadableStream（axios 不支持流、EventSource 带不了鉴权头）；JSON 卡片事件经 `UiSink`（ToolContext 共享 holder）回传，随助手记忆持久化，离开页面/刷新可还原
 - **调用链可视化**：`TracingToolCallback` 包装全部 `@Tool` 工具，记录每次工具调用的名称/参数摘要/耗时/结果状态，流结束汇总模型、路由/首字/总延迟与 token 用量，以 `trace` 事件下发并随记忆持久化，前端助手气泡可展开查看
 - **多 Agent 路由**：轻量 Router（无工具无记忆）few-shot 结构化输出；截断 JSON 宽容解析 + 正则兜底；三专家共享记忆，跨 Agent 指代（"就刚才那家，帮我抢券"）可衔接
-- **RAG 管线**：Shop→自然语言模板、Blog→TokenTextSplitter 切块、rules.md→规则文档；确定性 id 幂等重灌；客服专家仅检索 `docType == 'rule'`；知识库与工具实时数据冲突时以工具为准
-- **human-in-the-loop 资金门**：提议/确认分离 + GETDEL 原子消费 + 过期/重复拒绝 + Lua 一人一单二道防线
-- **LLM 护栏与成本**：Lua 滑动窗口按用户限流，超限返回友好 SSE error；专家服务用 `.stream().chatResponse()` 捕获流式末块 usage（`stream-usage: true`），按用户累计 token；`GET /agent/usage` 可查本人用量
+- **RAG 管线**：Shop→自然语言模板、Blog→TokenTextSplitter 切块、rules.md→规则文档；确定性 id 幂等重灌，并增量清理源数据已删除/切块变化的旧文档；客服专家仅检索 `docType == 'rule'`；知识库与工具实时数据冲突时以工具为准
+- **human-in-the-loop 资金门**：提议/确认分离 + GETDEL 原子消费 + 过期/重复拒绝 + Lua 一人一单二道防线，数据库以虚拟生成列唯一索引 `(user_id, voucher_id, active_flag)` 兜底一人一单（已取消订单不占名额）
+- **消息可靠投递**：订单消息 Stream 消费失败后 XCLAIM 重新认领重试，投递满 5 次转入死信流并 ACK，毒消息不再阻塞消费组；秒杀 Redis 键缺失时按数据库自愈
+- **LLM 护栏与成本**：Lua 滑动窗口按用户限流，超限返回友好 SSE error；工具异常只向模型回传通用文案（SQL/表名等细节只进日志）；专家服务用 `.stream().chatResponse()` 捕获流式末块 usage（`stream-usage: true`），按用户累计 token；`GET /agent/usage` 可查本人用量
 - **可观测性**：`/actuator/health`、`/actuator/metrics`；自定义指标 `zhiwei.agent.chat.requests`、`zhiwei.agent.chat.duration`、`zhiwei.agent.rate_limited`、`zhiwei.agent.confirm{result}`；Logback 按天滚动 `logs/zhiwei.log`
 - **订单生命周期**：异步落库后投递 `order:delay` 延迟队列；定时任务按截止时间扫描，Redisson 锁 + ZREM 原子认领保证多实例不重复处理；取消时回补 DB/Redis 库存并解除一人一单限制；支付走状态 CAS 更新，与关单互斥
 - **模型解耦**：OpenAI 兼容接口，`LLM_BASE_URL` 一键换 DeepSeek 官方 / Kimi / 智谱等；embedding 独立配置
@@ -157,11 +164,16 @@ docker compose --profile app up -d --build
 
 ### 自动化测试
 
-`mvn test`（需中间件容器启动，测试自清理数据）：**24 个用例通过，1 个真实 LLM 评测默认跳过**。GitHub Actions CI 以 MySQL/Redis 服务容器执行同一套 `mvn verify`。
+`mvn test`（需中间件容器启动，测试自清理数据）：**35 个用例通过，1 个真实 LLM 评测默认跳过**。GitHub Actions CI 以 MySQL/Redis 服务容器执行同一套 `mvn verify`。
 
 - 秒杀并发：60 线程抢 10 库存 → 恰 10 成功、0 超卖、Redis/DB 库存归 0、DB 10 单、每人一单
 - 确认门：未提议/过期拒绝、GETDEL 一次性消费、重复点击拒绝、重提后仍被 Lua 一人一单拦截
-- 订单生命周期：支付（状态 1→2、重复/他人支付拒绝）、超时关单（库存回补、一人一单解除、可重新抢购、不重复回补）
+- 订单生命周期：支付（状态 1→2、重复/他人支付拒绝）、超时关单（库存回补、一人一单解除、可重新抢购、不重复回补）、一人一单唯一索引（第二条有效订单被拦截，取消后可再购）
+- 秒杀时间窗与自愈：未开始/已结束在 Lua 内拒绝；库存/时间窗键缺失按数据库补建后成功；发券参数校验
+- 消息死信：无法落库的订单消息投递 5 次后转入 `stream.orders.dead`，不落库、库存回滚、PEL 清空
+- 登录防护：发码限流、验证码一次性消费、C 端/商家端失败锁定
+- 上传归属：他人删除被拒、归属记录随删除清理
+- RAG 增量：删除笔记后重灌清理旧文档；工具异常文案脱敏（纯单元测试）
 - 拦截器 ThreadLocal 生命周期：异步请求释放身份、匿名请求不继承残留身份（纯单元测试，不依赖容器）
 - 订单 IDOR、会话归属与 route/ui/trace 历史还原、会话 id 字符集校验、路由截断解析、上传鉴权/类型/大小/路径穿越、限流/用量/Actuator
 
@@ -250,6 +262,7 @@ ZhiWei/
 - [x] 简历加固：上传加固与鉴权、20 个自动化测试 + AgentEval、LLM 限流与 token 用量、Actuator/Micrometer、压测脚本与数据
 - [x] Docker 全栈部署（nginx 反代 + 共享图片卷 + deploy 脚本）
 - [x] 升级（2026-12-29）：安全修复（异步请求 ThreadLocal 身份残留、食帖 XSS）/ 课程残留清理 / Agent 调用链可视化 / 订单支付与超时关单 / 30 条 AgentEval / Flyway + CI
+- [x] 已知边界加固（2026-12-29）：登录防护、秒杀时间窗 + Redis 键自愈、图片删除归属、订单消息死信、一人一单唯一索引、RAG 增量灌库、工具异常隔离
 - [ ] 可选：RAG 检索参数对比评测、管理端订单导出
 
 > 注：Spring Boot 3.5 OSS 支持已 EOL，展示项目可接受；未来路径 Boot 4 + Spring AI 2.x。

@@ -19,7 +19,7 @@ docker compose up -d        # MySQL8@3307（库 zhiwei）+ redis-stack@6380（Re
 docker exec zhiwei-redis redis-cli <命令>    # 抽查 Redis 数据
 ```
 
-- 表结构与种子数据由**后端启动时 Flyway 迁移**（`db/migration/V1__init_schema.sql`，compose 不再挂载初始化脚本）；空库自动执行全部迁移，已有数据的库按 `baseline-on-migrate` 基线化为 V1 不重复建表。改表结构 = 新增 `V2__xxx.sql`（不要改已执行过的迁移）；重灌数据 = `docker compose down -v`（销毁卷，慎用）。
+- 表结构与种子数据由**后端启动时 Flyway 迁移**（`db/migration/V1__init_schema.sql`，compose 不再挂载初始化脚本）；空库自动执行全部迁移，已有数据的库按 `baseline-on-migrate` 基线化为 V1 不重复建表。改表结构 = 新增下一个版本的 `V<n>__xxx.sql`（当前已到 V2，不要改已执行过的迁移）；重灌数据 = `docker compose down -v`（销毁卷，慎用）。
 - `.env`（gitignored，模板 `.env.example`）只供 compose 读取；**Spring 进程不读 .env**，需要用户级环境变量 `DB_PASSWORD`（`[Environment]::SetEnvironmentVariable('DB_PASSWORD','<密码>','User')`，重开终端生效）。
 
 ### Docker 全栈部署（2026-12-23）
@@ -46,7 +46,7 @@ docker compose --profile app ps
 ```powershell
 mvn clean package -DskipTests
 mvn spring-boot:run                  # 端口 8081；Swagger: /swagger-ui.html
-mvn test                             # 集成测试，需 MySQL/Redis 容器已启动（24 个通过 + AgentEval 默认跳过）
+mvn test                             # 集成测试，需 MySQL/Redis 容器已启动（35 个通过 + AgentEval 默认跳过）
 mvn test "-Dtest=ZhiWeiApplicationTests#test"   # 单个测试；PowerShell 下 -D 参数必须加引号
 ```
 
@@ -68,15 +68,19 @@ npm run build
 
 **鉴权链路**（`config/MvcConfig.java`）：`RefreshTokenInterceptor`（order 0，拦 `/**`，读 `authorization` 头——**无 Bearer 前缀**，刷新 `login:token:<token>` TTL）→ `LoginInterceptor`（order 1，白名单放行）→ `AdminAuthInterceptor` / `UploadAuthInterceptor`（order 2）。用户上下文存 `UserHolder`（ThreadLocal）。**ThreadLocal 生命周期是鉴权的一部分**：拦截器实现 `AsyncHandlerInterceptor`，`preHandle` 第一行先 `removeUser()` 清残留身份，`afterConcurrentHandlingStarted` 在异步请求（SSE 的 `Flux`）开始时释放——原始 servlet 线程不会执行 `afterCompletion`，否则身份会随线程回池、被下一个匿名请求继承（`InterceptorThreadLocalTest` 回归）。游客策略：**浏览公开、动作需登录**——白名单含单段 `/blog/*` 与 `/blog/likes/*`，但发布/点赞/关注/我的/聊天仍需登录。新增 `/agent/**` 接口不加白名单即天然要求登录。
 
-**Redis 用法全景**（键常量集中在 `utils/RedisConstants.java`，勿散写字面量）：商户缓存 `cache:shop:`（cache-aside + 空值缓存；`CacheClient` 提供逻辑过期/互斥重建实现，**未接入主路径**，文档不要说成已启用）、GEO `shop:geo:<typeId>`、签到 Bitmap `sign:`、Feed `feed:`、点赞 ZSet `blog:liked:`、一人一单 Set `seckill:order:<voucherId>`、超时关单 ZSet `order:delay`（score=支付截止时间戳）、全局 ID `RedisIdWorker`、分布式锁 Redisson。
+**登录防护**（`utils/SlidingWindowRateLimiter`，复用 `rate_limit.lua`）：验证码校验成功后删除（一次性消费，错误尝试不消耗真实验证码）；发码每手机号 1 次/分钟（`login:code:limit:*`）；C 端登录失败 5 次/2 分钟锁定（`login:fail:*`），商家登录失败 5 次/10 分钟锁定（`login:fail:merchant:*`）。
+
+**Redis 用法全景**（键常量集中在 `utils/RedisConstants.java`，勿散写字面量）：商户缓存 `cache:shop:`（cache-aside + 空值缓存；`CacheClient` 提供逻辑过期/互斥重建实现，**未接入主路径**，文档不要说成已启用）、GEO `shop:geo:<typeId>`、签到 Bitmap `sign:`、Feed `feed:`、点赞 ZSet `blog:liked:`、秒杀库存 `seckill:stock:<voucherId>` + 时间窗 `seckill:window:<voucherId>`（"begin:end" 毫秒，Lua 原子判断）+ 一人一单 Set `seckill:order:<voucherId>`、订单消息流 `stream.orders` + 死信流 `stream.orders.dead`、超时关单 ZSet `order:delay`（score=支付截止时间戳）、上传归属 `upload:owner:<path>`（u:<userId> / m:<shopId>，7 天）、RAG 已入库文档 id 集合 `agent:rag:doc:ids`、登录防护计数（见上）、全局 ID `RedisIdWorker`、分布式锁 Redisson。
 
 **秒杀异步下单链路**（`VoucherOrderServiceImpl`，资金路径改动须谨慎）：
-1. `seckillVoucher(voucherId, userId)`：生成 orderId → `seckill.lua` 原子判库存/一人一单 + XADD `stream.orders` → 立即返回 orderId（不校验时间窗，发券侧/前端负责）。
+1. `seckillVoucher(voucherId, userId)`：生成 orderId → `seckill.lua` 原子判时间窗/库存/一人一单 + 预扣 + XADD `stream.orders` → 立即返回 orderId；Lua 返回 5/6（时间窗或库存键缺失）时按 `tb_seckill_voucher` 自愈一次再重试，券不存在直接拒绝。
 2. `@PostConstruct init()`：**先 `createGroupIfAbsent()` 再启动消费线程**（组不存在会 NOGROUP 死循环刷错误；BUSYGROUP 忽略，其他异常上抛阻止带病启动）。
-3. 单线程消费 `g1/c1` → Redisson 锁 `lock:order:<userId>` → `self.createVoucherOrder`（`@Lazy` 自注入代理保证 `@Transactional`；消费线程没有 AopContext）：一人一单复查 + `stock > 0` CAS 扣减 + 落库 + 按日统计埋点 + **ZADD `order:delay` 投递支付截止** → ACK；异常进 `handlePendingList` 重读 PEL（毒消息会死循环刷日志，已知边界）。
+3. 单线程消费 `g1/c1` → Redisson 锁 `lock:order:<userId>` → `self.createVoucherOrder`（`@Lazy` 自注入代理保证 `@Transactional`）：一人一单复查 + `stock > 0` CAS 扣减 + 落库（`DuplicateKeyException` 视为已购）+ 按日统计埋点 + **ZADD `order:delay` 投递支付截止** → ACK；失败的消息留在 PEL，主循环空闲时用 **XCLAIM**（空闲 ≥2s）重新认领重试，投递满 5 次复制到 `stream.orders.dead` 并 ACK（`XRANGE stream.orders.dead - +` 可查）。库存不足分支只记日志不抛异常、正常 ACK，不算毒消息。
 4. **订单生命周期**：`POST /voucher-order/pay/{id}`（余额支付演示，归属 + 状态 CAS 1→2，成功后 ZREM）；`OrderTimeoutTask` 每秒（`zhiwei.order.timeout-scan-ms`）调 `cancelExpiredOrders()`：Redisson 锁 `lock:order:timeout` + ZREM 原子认领 → `cancelIfUnpaid`（状态 CAS 1→4、DB/Redis 库存 +1、SREM 一人一单集合，可重新抢购）；支付与关单靠状态条件更新互斥。超时时间 `zhiwei.order.pay-timeout-minutes`（默认 10）。
+5. **一人一单的数据库兜底**（Flyway V2）：虚拟生成列 `active_flag = IF(status = 4, NULL, 1)` + 唯一索引 `(user_id, voucher_id, active_flag)`，已取消订单为 NULL 不占名额；`tb_voucher_order` 以后改表结构走 V3 起的新迁移。
+6. **秒杀 Redis 键的来源**：发券（`addSeckillVoucher`，事务提交后写）；启动时 `SeckillKeyInitializer` 按数据库为未结束的券补建缺失库存键（SETNX）并刷新时间窗；管理端 `POST /admin/voucher/seckill/sync` 手动重建本店。
 
-**上传**：`UploadController` 落盘目录外置 yaml `zhiwei.upload.image-dir`（指向 `frontend/public/imgs/` 根，`createNewFileName` 自带 `/blogs/{d1}/{d2}/` 前缀）。删除图片 `/upload/blog/delete?name=` 传**接口原始返回 data**（不带 `/imgs` 前缀）。2026-12-23 加固：multipart 单文件 10MB/单请求 50MB；仅 JPG/PNG/WebP/GIF；落盘与删除路径 normalize 限定根目录，删除只接受 `/blogs/d1/d2/uuid.ext`；`/upload/**` 仍跳过 LoginInterceptor 但由 `UploadAuthInterceptor`（order 2）要求 C 端已登录或商家 token 有效（管理端 `el-upload` 须带 `authorization` 头）；前端 `utils/image.js` 上传前压到长边 ≤1600px。
+**上传**：`UploadController` 落盘目录外置 yaml `zhiwei.upload.image-dir`（指向 `frontend/public/imgs/` 根，`createNewFileName` 自带 `/blogs/{d1}/{d2}/` 前缀）。删除图片为 `DELETE /upload/blog?name=`，传**接口原始返回 data**（不带 `/imgs` 前缀），只允许上传者本人删除（Redis `upload:owner:<path>`，7 天），无归属记录一律拒绝。2026-12-23 加固：multipart 单文件 10MB/单请求 50MB；仅 JPG/PNG/WebP/GIF；落盘与删除路径 normalize 限定根目录，删除只接受 `/blogs/d1/d2/uuid.ext`；`/upload/**` 仍跳过 LoginInterceptor 但由 `UploadAuthInterceptor`（order 2）要求 C 端已登录或商家 token 有效（管理端 `el-upload` 须带 `authorization` 头）；前端 `utils/image.js` 上传前压到长边 ≤1600px。
 
 resources：`seckill.lua` / `rate_limit.lua`、`mapper/VoucherMapper.xml`（namespace 已随包名改 `com.zhiwei`）、`db/migration/V1__init_schema.sql`（Flyway）、`rag/rules.md`（规则知识库，改后需 `POST /agent/rag/ingest` 重灌）。
 
@@ -95,7 +99,7 @@ resources：`seckill.lua` / `rate_limit.lua`、`mapper/VoucherMapper.xml`（name
 - **AI 对话（/chat）**：欢迎页场景卡 `ChatWelcome.vue`（预设问题走智能路由，手动专家在抽屉）；消息 Markdown 渲染用 `utils/markdown.js`（markdown-it + DOMPurify，带渲染缓存）；SSE `ui` 事件经 `UiSink`（ToolContext 可变 holder，同 `ProposalSink`）回传店铺/订单卡片 `ChatUiCards.vue`；SSE `trace` 事件为调用链（模型/路由/首字/总延迟/token/工具调用列表），气泡下可展开，历史回放同 `/messages` 的 `trace` 字段；历史会话走 `/agent/conversations` 摘要 + `/agent/conversations/{id}/messages`，会话 id 存 localStorage。
 - **调用链（后端）**：`ChatClientConfig` 用 `TracingToolCallback.wrap(...)` 注册全部 `@Tool` 对象（`defaultToolCallbacks`），包装层把每次工具调用的名称/参数摘要/耗时/结果写入 ToolContext 里的 `TraceSink`；新增工具对象只需加入 `wrap(...)` 列表，工具方法本身无需埋点。
 - **AI 护栏与观测（2026-12-23）**：`AgentRateLimiter` Lua 滑动窗（`agent:rate:<userId>`，`agent.guard.*`，默认 10 次/60s），超限返回 SSE `error`；专家服务经 `ChatStreamSupport` 改用 `.stream().chatResponse()` 捕获末块 usage（yaml `stream-usage: true`）→ `AgentUsageService` 记 `agent:usage:<userId>` Hash，`GET /agent/usage` 自查；Actuator `health,metrics` + Micrometer 指标 `zhiwei.agent.chat.requests/chat.duration/rate_limited/confirm{result}`。注意 Actuator 端点不经 MVC 拦截器，本地演示公开。
-- **测试**：`mvn test` 共 25 个 @Test（24 个通过 + `AgentEvalTest` 默认跳过；需 MySQL/Redis 容器启动，测试自清理数据；`InterceptorThreadLocalTest` 为纯单元测试不依赖容器）。`AgentEvalTest` 为 30 条用例的表驱动评测（路由 16 / 探店工具 5 / 规则 RAG 4 / 订单安全门 5），`RUN_AGENT_EVAL=true mvn "-Dtest=AgentEvalTest" test` 运行（需真实 Key 且 rules.md 已灌库），报告 `backend/target/agent-eval-report.txt` 含每条延迟与 p95。
+- **测试**：`mvn test` 共 36 个 @Test（35 个通过 + `AgentEvalTest` 默认跳过；需 MySQL/Redis 容器启动，测试自清理数据；`InterceptorThreadLocalTest` / `ToolErrorIsolationTest` 为纯单元测试不依赖容器；`IngestionIncrementalTest` 会调用 DashScope embedding）。`AgentEvalTest` 为 30 条用例的表驱动评测（路由 16 / 探店工具 5 / 规则 RAG 4 / 订单安全门 5），`RUN_AGENT_EVAL=true mvn "-Dtest=AgentEvalTest" test` 运行（需真实 Key 且 rules.md 已灌库），报告 `backend/target/agent-eval-report.txt` 含每条延迟与 p95。
 - 图片：`public/imgs` 种子图与运行期上传落盘同目录，Vite dev 直接伺服；生产由 nginx 以共享卷 `/imgs/` alias 伺服（见 Docker 全栈部署）。
 
 ### Spring AI 改造铁律（Phase 1 起，详见 PLAN.md）

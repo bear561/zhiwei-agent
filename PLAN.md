@@ -301,8 +301,17 @@ spring.ai:
 | `fe90b65` test | **AgentEval 扩充到 30 条** | 路由 16 / 探店工具命中 5（经 `TraceSink` 断言工具名）/ 规则 RAG 4 / 订单安全门 5（含"直接下单"注入与 IDOR 泄漏检测）；每条独立会话、记录延迟，报告含准确率与 p95 |
 | `1ca2edc` build | **Flyway + CI + 部署加固** | `hmdp.sql` → `db/migration/V1__init_schema.sql`（已有库 baseline）；GitHub Actions 用 MySQL/Redis 服务容器跑 `mvn verify`；nginx 加 gzip/长缓存/安全头、`/api` 改 Docker DNS 动态解析；后端 `HEALTHCHECK`；`*.sh` 强制 LF。镜像 tag 曾尝试锁定到具体版本，但本机镜像源拉不到（403/繁忙），已改回 `eclipse-temurin:21-jre` / `nginx:alpine` / `redis-stack:latest`，能拉取后再锁 |
 | 文档 | README / CLAUDE.md / 风险审计同步 | 修正"写入端点改商家鉴权"（实为不可达，已删除）、"CacheClient 逻辑过期已启用"（实为未接入）等口径 |
+| `1dc1649` fix | **登录防护** | 验证码校验成功后一次性消费（错误尝试不消耗）；发码每手机号 1 次/分钟；C 端登录失败 5 次/2 分钟、商家登录失败 5 次/10 分钟锁定。抽出通用 `SlidingWindowRateLimiter`（复用 `rate_limit.lua`），Agent 限流改为委托；`LoginGuardTest` |
+| `92703c5` fix | **秒杀时间窗 + Redis 键自愈** | 发券时写 `seckill:window:<id>`，`seckill.lua` 预扣前原子判断未开始/已结束，库存键缺失返回可识别码而不是 Lua 报错；Java 侧收到后按 `tb_seckill_voucher` 自愈重试；启动 `SeckillKeyInitializer` 与 `POST /admin/voucher/seckill/sync` 补建缺失键（SETNX 不覆盖预扣值）；发券参数校验；`SeckillWindowTest` |
+| `2bcb76c` fix | **图片删除归属** | 上传记 `upload:owner:<path>`（用户/商家，7 天），删除改 `DELETE /upload/blog`，只允许上传者本人；`UploadSecurityTest` 跨用户删除用例 |
+| `f88d65f` fix | **订单消息死信** | 发现并修正：`XREADGROUP 0` 重读 PEL 不增加投递计数，毒消息永远无法被识别；改为空闲时 `XCLAIM`（空闲 ≥2s）重新认领重试，投递满 5 次复制到 `stream.orders.dead` 并 ACK；`DeadLetterTest` |
+| `83de722` feat | **一人一单唯一索引** | Flyway V2：虚拟生成列 `active_flag = IF(status = 4, NULL, 1)` + 唯一索引 `(user_id, voucher_id, active_flag)`——与"取消后可重新抢购"兼容（MySQL 唯一索引允许多个 NULL）；迁移先清理重复有效订单；`createVoucherOrder` 捕获 `DuplicateKeyException`；`OrderLifecycleTest` 唯一索引用例 |
+| `e18ec0c` feat | **RAG 增量灌库** | 已入库 id 记入 `agent:rag:doc:ids`，重灌时删除源数据已删除/切块变化的旧文档（Redis 向量库额外扫描 `hmdp:doc:*` 发现历史遗留）；`IngestionIncrementalTest` |
+| `4e676f8` fix | **工具异常隔离** | 自定义 `ToolExecutionExceptionProcessor`（@Primary）：工具异常只向模型回传带工具名的通用文案，SQL/表名/异常类名只进日志；`ToolErrorIsolationTest` |
 
-**已知边界（本次未做，面试口径见 docs/interview/02-risk-audit.md）**：秒杀入口不校验时间窗（发券侧/前端负责）；`seckill.lua` 对库存键缺失会报 Lua 错误且无从 DB 重建库存键的入口；PEL 毒消息会死循环刷日志；订单表缺 `(user_id, voucher_id)` 唯一索引；图片删除无归属校验；验证码未一次性消费、发码/商家登录无限流；工具异常文本会回传给模型；RAG 灌库不删旧文档；compose 端口默认绑 0.0.0.0。
+**已知边界（2026-12-29 第二轮加固后仍未做，面试口径见 docs/interview/02-risk-audit.md）**：多实例消费名固定 `c1`（扩容需配合 XAUTOCLAIM 接管死实例消息）；路由同步阻塞 servlet 线程；商家密码 MD5、Actuator 公开、上传只看 Content-Type；compose 端口默认绑 0.0.0.0（用户决定暂不改，手机联调需要局域网访问）；工具内参数非法（如库存键非数字）仍会抛异常（已被异常隔离兜住，不泄漏细节）。
+
+**第二轮实测（2026-12-29）**：`mvn test` 36 个用例 35 通过 + 1 跳过；Flyway V2 在现有库上成功迁移；AgentEval 复跑 30/30（个别用例受中转站波动延迟 190s）。
 
 **升级后验证结果（2026-12-29 本机实测）**：`docker compose up -d` 正常，现有库 Flyway baseline 为版本 1、未重复建表；`mvn test` 25 个用例 24 通过 + 1 跳过（AgentEval）；RAG 重灌 25 文档；真实 LLM 评测 **30/30**（路由 16/16、探店工具 5/5、规则 RAG 4/4、订单安全门 5/5，平均 1.7s / p95 5.4s）；`/agent/chat` SSE 冒烟收到 route/message/trace/done，调用链记录到 `signIn`、`signCount` 两次工具调用与 token 用量；`REDIS_ARGS=--logfile` 不影响 RediSearch 模块加载（`MODULE LIST` 含 search/ReJSON/bf/timeseries）。
 
