@@ -15,6 +15,7 @@ import com.zhiwei.utils.RedisIdWorker;
 import com.zhiwei.utils.SystemConstants;
 import com.zhiwei.utils.UserHolder;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
@@ -78,8 +79,17 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Value("${zhiwei.order.pay-timeout-minutes:10}")
     private long payTimeoutMinutes;
 
-    // 单线程消费：同一用户的消息串行处理，配合用户级锁保证一人一单
-    private static final ExecutorService SECKILL_ORDER_EXECUTOR = Executors.newSingleThreadExecutor();
+    /**
+     * 单线程消费：同一用户的消息串行处理，配合用户级锁保证一人一单。
+     * 必须是实例级 executor（不能 static）：同一 JVM 里多个 Spring 上下文（测试/热重启）若共用静态单线程，
+     * 第一个上下文的死循环消费者会永久占住线程，后续上下文的消费者永远排不上（CI 全套测试曾因此卡住毒消息用例）。
+     */
+    private final ExecutorService seckillOrderExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "voucher-order-consumer");
+        t.setDaemon(true);
+        return t;
+    });
+    private volatile boolean running = true;
 
     private static final String STREAM_KEY = RedisConstants.ORDER_STREAM_KEY;
     private static final String GROUP_NAME = "g1";
@@ -99,7 +109,16 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         // 必须先建组再启动消费线程：组不存在时 XREADGROUP 抛 NOGROUP，
         // handlePendingList 内层 catch 不 break 会死循环刷错误
         createGroupIfAbsent();
-        SECKILL_ORDER_EXECUTOR.submit(new VoucherOrderHandler());
+        seckillOrderExecutor.submit(new VoucherOrderHandler());
+    }
+
+    /**
+     * 应用上下文关闭时中断消费线程，避免测试/重启用例留下僵尸消费者
+     */
+    @PreDestroy
+    public void shutdown() {
+        running = false;
+        seckillOrderExecutor.shutdownNow();
     }
 
     private void createGroupIfAbsent() {
@@ -126,7 +145,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
         @Override
         public void run() {
-            while (true) {
+            while (running) {
                 try {
                     // 1.读取一条新消息（最多阻塞 2 秒）
                     List<MapRecord<String, Object, Object>> list = stringRedisTemplate.opsForStream().read(
@@ -144,6 +163,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     handleVoucherOrder(toOrder(record));
                     stringRedisTemplate.opsForStream().acknowledge(STREAM_KEY, GROUP_NAME, record.getId());
                 } catch (Exception e) {
+                    if (!running) {
+                        break;
+                    }
                     log.error("处理订单异常:", e);
                     retryPending();
                 }

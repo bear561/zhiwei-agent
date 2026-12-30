@@ -40,6 +40,8 @@ jobs:
       DASHSCOPE_API_KEY: ci_placeholder_key
       # 上传目录在 yaml 里是 Windows 绝对路径，CI 上改到构建目录
       ZHIWEI_UPLOAD_IMAGE_DIR: ${{ github.workspace }}/backend/target/test-imgs/
+      # 用 SimpleVectorStore：全新 Redis 上 RedisVectorStore 初始化索引会调用真实 embedding（占位 Key 会 401）
+      AGENT_RAG_STORE: simple
       LOG_LEVEL: INFO
     steps:
       - uses: actions/checkout@v4

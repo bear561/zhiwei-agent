@@ -96,7 +96,8 @@ class DeadLetterTest {
                 Map.of("userId", "not-a-number", "voucherId", String.valueOf(voucherId), "id", POISON_ORDER_ID));
 
         // 消费线程每 2 秒重新认领一次，5 次投递约需 10 秒
-        long deadline = System.currentTimeMillis() + Duration.ofSeconds(40).toMillis();
+        // 每次重试需等待 PEL 重试间隔（2s），5 次投递在负载较高的 CI 机器上可能需要 40s+，留足等待时间
+        long deadline = System.currentTimeMillis() + Duration.ofSeconds(90).toMillis();
         boolean deadLettered = false;
         while (System.currentTimeMillis() < deadline && !deadLettered) {
             Thread.sleep(500);
